@@ -47,7 +47,7 @@ jobs:
           keytool -list -v -keystore debug.keystore -alias androiddebugkey -storepass android -keypass android | grep -E "SHA1:|SHA256:" || true
 
       - name: Ensure gradlew is executable
-        run: chmod +x gradlew
+        run: bash gradlew
 
       - name: Build debug APK
         run: ./gradlew :app:assembleDebug --no-daemon
