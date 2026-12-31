@@ -1,0 +1,6 @@
+{
+  "name": "AI Workforce",
+  "description": "One Intelligence. Unlimited Possibilities. An extensible AI Agent Operating System where a Manager AI coordinates specialised agents, tasks, shared memory, workflows, and human approvals.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

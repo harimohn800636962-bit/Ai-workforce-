@@ -1,0 +1,339 @@
+package com.example
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Menu
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.ai.AiProviderEngine
+import com.example.core.configureAppCheck
+import com.example.data.*
+import com.example.ui.WorkforceDestination
+import com.example.ui.WorkforceViewModel
+import com.example.ui.components.ErrorBanner
+import com.example.ui.primaryBottomDestinations
+import com.example.ui.screens.*
+import com.example.ui.theme.*
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.auth
+import kotlinx.coroutines.launch
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        // Step 1: Configure Firebase App Check with launch intent BEFORE UI or ViewModels.
+        configureAppCheck(this, intent)
+
+        enableEdgeToEdge()
+
+        setContent {
+            AIWorkforceTheme {
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    color = BgCharcoal
+                ) {
+                    WorkforceRoot()
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WorkforceRoot() {
+    var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
+
+    DisposableEffect(Unit) {
+        val listener = FirebaseAuth.AuthStateListener { auth ->
+            currentUser = auth.currentUser
+        }
+        Firebase.auth.addAuthStateListener(listener)
+        onDispose { Firebase.auth.removeAuthStateListener(listener) }
+    }
+
+    if (currentUser == null) {
+        AuthScreen(onAuthSuccess = { currentUser = Firebase.auth.currentUser })
+    } else {
+        val uid = currentUser!!.uid
+        key(uid) {
+            val context = LocalContext.current
+            val vm: WorkforceViewModel = viewModel(
+                key = uid,
+                factory = viewModelFactory {
+                    initializer {
+                        WorkforceViewModel(
+                            repository = WorkforceRepository(context.applicationContext),
+                            aiEngine = AiProviderEngine()
+                        )
+                    }
+                }
+            )
+            WorkforceAppShell(vm = vm)
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun WorkforceAppShell(vm: WorkforceViewModel) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val drawerState = rememberDrawerState(DrawerValue.Closed)
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    var activeDest by remember { mutableStateOf(WorkforceDestination.DASHBOARD) }
+
+    // Back button returns to Dashboard from any secondary screen
+    BackHandler(enabled = activeDest != WorkforceDestination.DASHBOARD) {
+        activeDest = WorkforceDestination.DASHBOARD
+    }
+
+    val toastMsg by vm.toastMessage.collectAsStateWithLifecycle()
+    LaunchedEffect(toastMsg) {
+        if (!toastMsg.isNullOrBlank()) {
+            snackbarHostState.showSnackbar(toastMsg!!)
+            vm.clearToast()
+        }
+    }
+
+    val agentsState by vm.agentsState.collectAsStateWithLifecycle()
+    val teamsState by vm.teamsState.collectAsStateWithLifecycle()
+    val projectsState by vm.projectsState.collectAsStateWithLifecycle()
+    val filesState by vm.filesState.collectAsStateWithLifecycle()
+    val tasksState by vm.tasksState.collectAsStateWithLifecycle()
+    val messagesState by vm.messagesState.collectAsStateWithLifecycle()
+    val memoriesState by vm.memoriesState.collectAsStateWithLifecycle()
+    val workflowsState by vm.workflowsState.collectAsStateWithLifecycle()
+    val approvalsState by vm.approvalsState.collectAsStateWithLifecycle()
+    val connectorsState by vm.connectorsState.collectAsStateWithLifecycle()
+    val providersState by vm.providersState.collectAsStateWithLifecycle()
+    val reportsState by vm.reportsState.collectAsStateWithLifecycle()
+    val eventsState by vm.eventsState.collectAsStateWithLifecycle()
+    val managerState by vm.managerState.collectAsStateWithLifecycle()
+    val factoryState by vm.factoryState.collectAsStateWithLifecycle()
+
+    val agents = (agentsState as? LoadableState.Success)?.data.orEmpty()
+    val teams = (teamsState as? LoadableState.Success)?.data.orEmpty()
+    val projects = (projectsState as? LoadableState.Success)?.data.orEmpty()
+    val files = (filesState as? LoadableState.Success)?.data.orEmpty()
+    val tasks = (tasksState as? LoadableState.Success)?.data.orEmpty()
+    val messages = (messagesState as? LoadableState.Success)?.data.orEmpty()
+    val memories = (memoriesState as? LoadableState.Success)?.data.orEmpty()
+    val workflows = (workflowsState as? LoadableState.Success)?.data.orEmpty()
+    val approvals = (approvalsState as? LoadableState.Success)?.data.orEmpty()
+    val connectors = (connectorsState as? LoadableState.Success)?.data.orEmpty()
+    val providers = (providersState as? LoadableState.Success)?.data.orEmpty()
+    val reports = (reportsState as? LoadableState.Success)?.data.orEmpty()
+    val events = (eventsState as? LoadableState.Success)?.data.orEmpty()
+
+    val pendingApprovalsCount = approvals.count { it.status == ApprovalStatus.PENDING.name }
+    val firstSyncError = listOf(agentsState, tasksState, approvalsState, providersState)
+        .filterIsInstance<LoadableState.Error>()
+        .firstOrNull()?.message
+
+    val groupedDestinations = remember {
+        WorkforceDestination.entries.groupBy { it.section }
+    }
+
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        drawerContent = {
+            ModalDrawerSheet(
+                drawerContainerColor = SurfaceObsidian,
+                modifier = Modifier.widthIn(max = 300.dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .verticalScroll(rememberScrollState())
+                        .padding(vertical = 16.dp)
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp)) {
+                        Text("AI WORKFORCE", style = MaterialTheme.typography.titleLarge, color = TextPrimary)
+                        Text("One Intelligence. Unlimited Possibilities.", style = MaterialTheme.typography.bodySmall, color = BrandBlueBright)
+                    }
+                    HorizontalDivider(color = BorderSubtle, modifier = Modifier.padding(vertical = 8.dp))
+                    groupedDestinations.forEach { (section, items) ->
+                        Text(
+                            text = section.uppercase(),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextMuted,
+                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)
+                        )
+                        items.forEach { dest ->
+                            NavigationDrawerItem(
+                                label = { Text(dest.label, style = MaterialTheme.typography.bodyMedium) },
+                                icon = { Icon(dest.icon, contentDescription = dest.label) },
+                                badge = if (dest == WorkforceDestination.APPROVALS && pendingApprovalsCount > 0) {
+                                    { Badge(containerColor = StatusWarning) { Text("$pendingApprovalsCount") } }
+                                } else null,
+                                selected = activeDest == dest,
+                                onClick = {
+                                    activeDest = dest
+                                    scope.launch { drawerState.close() }
+                                },
+                                colors = NavigationDrawerItemDefaults.colors(
+                                    selectedContainerColor = BrandBlueDim.copy(alpha = 0.5f),
+                                    selectedIconColor = BrandBlueBright,
+                                    selectedTextColor = TextPrimary
+                                ),
+                                modifier = Modifier
+                                    .padding(NavigationDrawerItemDefaults.ItemPadding)
+                                    .testTag("drawer_${dest.route}")
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    ) {
+        Scaffold(
+            containerColor = BgCharcoal,
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+            topBar = {
+                TopAppBar(
+                    title = { Text(activeDest.label, style = MaterialTheme.typography.titleLarge) },
+                    navigationIcon = {
+                        IconButton(
+                            onClick = { scope.launch { drawerState.open() } },
+                            modifier = Modifier.testTag("open_drawer_button")
+                        ) {
+                            Icon(Icons.Outlined.Menu, contentDescription = "Open navigation menu")
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = BgVoid,
+                        titleContentColor = TextPrimary,
+                        navigationIconContentColor = TextPrimary
+                    )
+                )
+            },
+            bottomBar = {
+                NavigationBar(containerColor = BgVoid, tonalElevation = 0.dp) {
+                    primaryBottomDestinations.forEach { dest ->
+                        NavigationBarItem(
+                            selected = activeDest == dest,
+                            onClick = { activeDest = dest },
+                            icon = {
+                                if (dest == WorkforceDestination.APPROVALS && pendingApprovalsCount > 0) {
+                                    BadgedBox(badge = { Badge(containerColor = StatusWarning) { Text("$pendingApprovalsCount") } }) {
+                                        Icon(dest.icon, contentDescription = dest.label)
+                                    }
+                                } else {
+                                    Icon(dest.icon, contentDescription = dest.label)
+                                }
+                            },
+                            label = { Text(dest.shortLabel, maxLines = 1) },
+                            colors = NavigationBarItemDefaults.colors(
+                                selectedIconColor = BrandBlueBright,
+                                selectedTextColor = BrandBlueBright,
+                                indicatorColor = BrandBlueDim.copy(alpha = 0.55f),
+                                unselectedIconColor = TextSecondary,
+                                unselectedTextColor = TextMuted
+                            ),
+                            modifier = Modifier.testTag("nav_${dest.route}")
+                        )
+                    }
+                }
+            }
+        ) { innerPadding ->
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+            ) {
+                if (!firstSyncError.isNullOrBlank()) {
+                    ErrorBanner(firstSyncError, Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                }
+                when (activeDest) {
+                    WorkforceDestination.DASHBOARD -> DashboardScreen(
+                        agents = agents, projects = projects, tasks = tasks,
+                        approvals = approvals, providers = providers, events = events,
+                        onNavigate = { activeDest = it }
+                    )
+                    WorkforceDestination.MANAGER -> ManagerScreen(
+                        state = managerState, projects = projects, agents = agents, tasks = tasks,
+                        onObjectiveChange = vm::updateObjective,
+                        onSelectProject = vm::selectProject,
+                        onPlan = vm::planObjective,
+                        onRunQueue = vm::runQueuedTasks,
+                        onCancelRun = vm::cancelActiveExecution,
+                        onRunTask = vm::runTask,
+                        onOpenApprovals = { activeDest = WorkforceDestination.APPROVALS }
+                    )
+                    WorkforceDestination.AGENT_LIBRARY -> AgentLibraryScreen(
+                        agents = agents, factoryState = factoryState,
+                        onGenerateAgent = vm::generateAgentWithFactory,
+                        onActivateDraft = vm::saveAgent,
+                        onClearFactory = vm::clearFactory,
+                        onCloneAgent = vm::cloneAgent,
+                        onTestAgent = vm::testAgentIndependently
+                    )
+                    WorkforceDestination.AGENT_REGISTRY -> AgentRegistryScreen(
+                        agents = agents, onSaveAgent = vm::saveAgent,
+                        onToggleAgent = vm::toggleAgent, onDeleteAgent = vm::deleteAgent
+                    )
+                    WorkforceDestination.AGENT_TEAMS -> AgentTeamsScreen(
+                        teams = teams, agents = agents,
+                        onSaveTeam = vm::saveTeam, onDeleteTeam = vm::deleteTeam
+                    )
+                    WorkforceDestination.TASK_MANAGER -> TaskManagerScreen(
+                        tasks = tasks, agents = agents,
+                        onRunTask = vm::runTask, onRunQueue = vm::runQueuedTasks,
+                        onCreateTask = vm::createManualTask,
+                        onCancelTask = vm::cancelTask, onDeleteTask = vm::deleteTask
+                    )
+                    WorkforceDestination.COMMUNICATION -> CommunicationScreen(messages = messages)
+                    WorkforceDestination.SHARED_MEMORY -> SharedMemoryScreen(
+                        memories = memories, onSaveMemory = vm::saveMemory, onDeleteMemory = vm::deleteMemory
+                    )
+                    WorkforceDestination.WORKFLOWS -> WorkflowsScreen(
+                        workflows = workflows, onSaveWorkflow = vm::saveWorkflow,
+                        onRunWorkflow = vm::runWorkflowManually, onDeleteWorkflow = vm::deleteWorkflow
+                    )
+                    WorkforceDestination.MONITOR -> MonitorScreen(
+                        agents = agents, tasks = tasks, providers = providers, events = events
+                    )
+                    WorkforceDestination.APPROVALS -> ApprovalsScreen(
+                        approvals = approvals, onDecide = vm::decideApproval
+                    )
+                    WorkforceDestination.CONNECTORS -> ConnectorsScreen(
+                        connectors = connectors, agents = agents, onUpdateConnector = vm::updateConnector
+                    )
+                    WorkforceDestination.PROJECTS_FILES -> ProjectsFilesScreen(
+                        projects = projects, files = files,
+                        onCreateProject = vm::createProject, onDeleteProject = vm::deleteProject,
+                        onImportFile = { uri, pid -> vm.importFileFromUri(context, uri, pid) },
+                        onDeleteFile = vm::deleteFile
+                    )
+                    WorkforceDestination.REPORTS -> ReportsScreen(
+                        reports = reports, onGenerateReport = vm::generateReportFromCurrentState,
+                        onExportMarkdown = vm::exportReportMarkdown, onExportCsv = vm::exportTasksCsv,
+                        onDeleteReport = vm::deleteReport
+                    )
+                    WorkforceDestination.PROVIDERS -> ProvidersScreen(
+                        providers = providers, onUpdateProvider = vm::updateProvider, onTestProvider = vm::testProvider
+                    )
+                    WorkforceDestination.SETTINGS -> SettingsScreen(onExportTasksCsv = vm::exportTasksCsv)
+                }
+            }
+        }
+    }
+}

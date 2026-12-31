@@ -1,0 +1,272 @@
+{
+  "entities": {
+    "AgentRecord": {
+      "title": "AgentRecord",
+      "description": "Dynamic AI Agent registry entry.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "role": { "type": "string" },
+        "description": { "type": "string" },
+        "category": { "type": "string" },
+        "capabilities": { "type": "array" },
+        "tags": { "type": "array" },
+        "systemInstructions": { "type": "string" },
+        "providerId": { "type": "string" },
+        "modelName": { "type": "string" },
+        "enabled": { "type": "boolean" },
+        "tools": { "type": "array" },
+        "permissions": { "type": "array" },
+        "tasksCompleted": { "type": "integer" },
+        "tasksFailed": { "type": "integer" },
+        "avgLatencyMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Set with FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Set with FieldValue.serverTimestamp()" }
+      },
+      "required": ["userId", "name", "role", "description", "category", "capabilities", "tags", "systemInstructions", "providerId", "modelName", "enabled", "tools", "permissions", "tasksCompleted", "tasksFailed", "avgLatencyMs", "createdAt", "updatedAt"]
+    },
+    "TeamRecord": {
+      "title": "TeamRecord",
+      "description": "Specialized multi-agent team.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "description": { "type": "string" },
+        "focusArea": { "type": "string" },
+        "agentIds": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "description", "focusArea", "agentIds", "createdAt", "updatedAt"]
+    },
+    "ProjectRecord": {
+      "title": "ProjectRecord",
+      "description": "AI Workforce project workspace.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "objective": { "type": "string" },
+        "status": { "type": "string", "enum": ["ACTIVE", "COMPLETED", "ARCHIVED"] },
+        "fileCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "objective", "status", "fileCount", "createdAt", "updatedAt"]
+    },
+    "ProjectFileRecord": {
+      "title": "ProjectFileRecord",
+      "description": "Uploaded project document metadata and extracted text.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "projectId": { "type": "string" },
+        "name": { "type": "string" },
+        "mimeType": { "type": "string" },
+        "sizeBytes": { "type": "integer" },
+        "extractedText": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "projectId", "name", "mimeType", "sizeBytes", "extractedText", "createdAt", "updatedAt"]
+    },
+    "TaskRecord": {
+      "title": "TaskRecord",
+      "description": "Orchestrated task with dependencies and status.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "projectId": { "type": "string" },
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "agentId": { "type": "string" },
+        "agentName": { "type": "string" },
+        "priority": { "type": "string", "enum": ["LOW", "MEDIUM", "HIGH", "CRITICAL"] },
+        "status": { "type": "string", "enum": ["PENDING", "QUEUED", "RUNNING", "WAITING_APPROVAL", "COMPLETED", "FAILED", "CANCELLED"] },
+        "dependencies": { "type": "array" },
+        "output": { "type": "string" },
+        "errorMessage": { "type": "string" },
+        "retryCount": { "type": "integer" },
+        "tokensUsed": { "type": "integer" },
+        "requiresApproval": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "projectId", "title", "description", "agentId", "agentName", "priority", "status", "dependencies", "output", "errorMessage", "retryCount", "tokensUsed", "requiresApproval", "createdAt", "updatedAt"]
+    },
+    "AgentMessageRecord": {
+      "title": "AgentMessageRecord",
+      "description": "Structured inter-agent communication log.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "projectId": { "type": "string" },
+        "taskId": { "type": "string" },
+        "sender": { "type": "string" },
+        "receiver": { "type": "string" },
+        "messageType": { "type": "string", "enum": ["TASK_REQUEST", "UPDATE", "RESPONSE", "ERROR", "APPROVAL_REQUEST", "SYSTEM"] },
+        "inputContext": { "type": "string" },
+        "responseContent": { "type": "string" },
+        "status": { "type": "string", "enum": ["SENT", "DELIVERED", "ERROR"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "projectId", "taskId", "sender", "receiver", "messageType", "inputContext", "responseContent", "status", "createdAt"]
+    },
+    "MemoryRecord": {
+      "title": "MemoryRecord",
+      "description": "Shared memory fact, assumption, decision, or source.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "projectId": { "type": "string" },
+        "category": { "type": "string", "enum": ["OBJECTIVE", "DECISION", "FINDING", "VERIFIED_FACT", "ASSUMPTION", "SOURCE", "USER_INPUT"] },
+        "title": { "type": "string" },
+        "content": { "type": "string" },
+        "sourceRef": { "type": "string" },
+        "createdBy": { "type": "string" },
+        "verified": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "projectId", "category", "title", "content", "sourceRef", "createdBy", "verified", "createdAt", "updatedAt"]
+    },
+    "WorkflowRecord": {
+      "title": "WorkflowRecord",
+      "description": "Automation workflow definition and run tracking.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "description": { "type": "string" },
+        "triggerType": { "type": "string", "enum": ["MANUAL", "SCHEDULE", "EVENT"] },
+        "scheduleLabel": { "type": "string" },
+        "status": { "type": "string", "enum": ["ACTIVE", "PAUSED", "DRAFT"] },
+        "stepTitles": { "type": "array" },
+        "stepKinds": { "type": "array" },
+        "runCount": { "type": "integer" },
+        "lastRunStatus": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "description", "triggerType", "scheduleLabel", "status", "stepTitles", "stepKinds", "runCount", "lastRunStatus", "createdAt", "updatedAt"]
+    },
+    "ApprovalRecord": {
+      "title": "ApprovalRecord",
+      "description": "Human approval gate record.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "projectId": { "type": "string" },
+        "taskId": { "type": "string" },
+        "agentName": { "type": "string" },
+        "actionTitle": { "type": "string" },
+        "actionDescription": { "type": "string" },
+        "riskLevel": { "type": "string", "enum": ["LOW", "MEDIUM", "HIGH", "CRITICAL"] },
+        "riskDetails": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDING", "APPROVED", "REJECTED"] },
+        "decidedBy": { "type": "string" },
+        "decisionNote": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "projectId", "taskId", "agentName", "actionTitle", "actionDescription", "riskLevel", "riskDetails", "status", "decidedBy", "decisionNote", "createdAt", "updatedAt"]
+    },
+    "ConnectorRecord": {
+      "title": "ConnectorRecord",
+      "description": "External tool and connector registry record.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "connectorType": { "type": "string" },
+        "description": { "type": "string" },
+        "endpointUrl": { "type": "string" },
+        "status": { "type": "string", "enum": ["NOT_CONFIGURED", "DISCONNECTED", "CONNECTED", "ERROR"] },
+        "authType": { "type": "string" },
+        "allowedAgentIds": { "type": "array" },
+        "lastCheckedMessage": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "connectorType", "description", "endpointUrl", "status", "authType", "allowedAgentIds", "lastCheckedMessage", "createdAt", "updatedAt"]
+    },
+    "ProviderRecord": {
+      "title": "ProviderRecord",
+      "description": "AI provider configuration without raw secrets.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "providerType": { "type": "string", "enum": ["FIREBASE_AI_LOGIC", "SARVAM_PROXY", "OPENAI_PROXY", "ANTHROPIC_PROXY", "DEEPSEEK_PROXY", "CUSTOM_PROXY"] },
+        "endpointUrl": { "type": "string" },
+        "modelName": { "type": "string" },
+        "fallbackModelName": { "type": "string" },
+        "enabled": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["CONNECTED", "NOT_CONFIGURED", "ERROR"] },
+        "requestsCount": { "type": "integer" },
+        "totalTokens": { "type": "integer" },
+        "estimatedCostUsd": { "type": "number" },
+        "lastError": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "providerType", "endpointUrl", "modelName", "fallbackModelName", "enabled", "status", "requestsCount", "totalTokens", "estimatedCostUsd", "lastError", "createdAt", "updatedAt"]
+    },
+    "ReportRecord": {
+      "title": "ReportRecord",
+      "description": "Generated executive report with export support.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "projectId": { "type": "string" },
+        "title": { "type": "string" },
+        "objective": { "type": "string" },
+        "executionPlan": { "type": "string" },
+        "agentsInvolved": { "type": "array" },
+        "results": { "type": "string" },
+        "verifiedFacts": { "type": "string" },
+        "assumptions": { "type": "string" },
+        "sources": { "type": "string" },
+        "errorsAndLimitations": { "type": "string" },
+        "pendingApprovals": { "type": "string" },
+        "recommendations": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "projectId", "title", "objective", "executionPlan", "agentsInvolved", "results", "verifiedFacts", "assumptions", "sources", "errorsAndLimitations", "pendingApprovals", "recommendations", "createdAt", "updatedAt"]
+    },
+    "ExecutionEventRecord": {
+      "title": "ExecutionEventRecord",
+      "description": "Real-time execution audit event.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "projectId": { "type": "string" },
+        "eventType": { "type": "string" },
+        "actor": { "type": "string" },
+        "summary": { "type": "string" },
+        "severity": { "type": "string", "enum": ["INFO", "SUCCESS", "WARNING", "ERROR"] },
+        "tokensUsed": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "projectId", "eventType", "actor", "summary", "severity", "tokensUsed", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/agents/{agentId}": { "schema": { "$ref": "#/entities/AgentRecord" }, "description": "User-owned dynamic AI agents." },
+    "/users/{userId}/teams/{teamId}": { "schema": { "$ref": "#/entities/TeamRecord" }, "description": "User-owned agent teams." },
+    "/users/{userId}/projects/{projectId}": { "schema": { "$ref": "#/entities/ProjectRecord" }, "description": "User-owned project workspaces." },
+    "/users/{userId}/files/{fileId}": { "schema": { "$ref": "#/entities/ProjectFileRecord" }, "description": "User-owned project files metadata and extracted text." },
+    "/users/{userId}/tasks/{taskId}": { "schema": { "$ref": "#/entities/TaskRecord" }, "description": "User-owned orchestrated tasks." },
+    "/users/{userId}/messages/{messageId}": { "schema": { "$ref": "#/entities/AgentMessageRecord" }, "description": "User-owned agent communication logs." },
+    "/users/{userId}/memories/{memoryId}": { "schema": { "$ref": "#/entities/MemoryRecord" }, "description": "User-owned shared memory entries." },
+    "/users/{userId}/workflows/{workflowId}": { "schema": { "$ref": "#/entities/WorkflowRecord" }, "description": "User-owned automation workflows." },
+    "/users/{userId}/approvals/{approvalId}": { "schema": { "$ref": "#/entities/ApprovalRecord" }, "description": "User-owned human approval requests." },
+    "/users/{userId}/connectors/{connectorId}": { "schema": { "$ref": "#/entities/ConnectorRecord" }, "description": "User-owned tools and connectors registry." },
+    "/users/{userId}/providers/{providerId}": { "schema": { "$ref": "#/entities/ProviderRecord" }, "description": "User-owned AI provider settings." },
+    "/users/{userId}/reports/{reportId}": { "schema": { "$ref": "#/entities/ReportRecord" }, "description": "User-owned generated reports." },
+    "/users/{userId}/events/{eventId}": { "schema": { "$ref": "#/entities/ExecutionEventRecord" }, "description": "User-owned execution monitor events." }
+  }
+}
