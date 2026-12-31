@@ -31,6 +31,7 @@ import androidx.credentials.CredentialManager
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.core.attemptAutoSignIn
+import com.example.core.getAppSigningInfo
 import com.example.core.onGoogleSignInClicked
 import com.example.data.*
 import com.example.ui.WorkforceDestination
@@ -44,16 +45,27 @@ fun AuthScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
+    val signingInfo = remember(context) { getAppSigningInfo(context) }
+
+    var isCheckingSession by remember { mutableStateOf(true) }
     var isLoading by remember { mutableStateOf(false) }
+    var statusText by remember { mutableStateOf("") }
     var errorMsg by remember { mutableStateOf<String?>(null) }
+    var showShaDiagnostics by remember { mutableStateOf(false) }
+    var copiedLabel by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
         attemptAutoSignIn(
             context = context,
             credentialManager = credentialManager,
             scope = scope,
-            onAuthSuccess = onAuthSuccess,
-            onUnauthenticated = {}
+            onAuthSuccess = {
+                isCheckingSession = false
+                onAuthSuccess()
+            },
+            onUnauthenticated = {
+                isCheckingSession = false
+            }
         )
     }
 
@@ -72,7 +84,7 @@ fun AuthScreen(
         Column(
             modifier = Modifier.widthIn(max = 440.dp).fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(20.dp)
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             AsyncImage(
                 model = R.drawable.img_auth_emblem_1798720697343,
@@ -81,8 +93,8 @@ fun AuthScreen(
                 error = previewEmblem,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
-                    .size(164.dp)
-                    .clip(RoundedCornerShape(32.dp))
+                    .size(148.dp)
+                    .clip(RoundedCornerShape(30.dp))
             )
 
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -98,7 +110,7 @@ fun AuthScreen(
                     color = BrandBlueBright,
                     textAlign = TextAlign.Center
                 )
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(2.dp))
                 Text(
                     text = "Coordinate specialized AI agents, workflows, shared memory, and human approvals from one secure operating system.",
                     style = MaterialTheme.typography.bodyMedium,
@@ -107,27 +119,115 @@ fun AuthScreen(
                 )
             }
 
+            if (isCheckingSession && !isLoading) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = BrandBlueBright)
+                    Text("Checking saved session...", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                }
+            }
+
+            if (statusText.isNotBlank() && isLoading) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    color = BrandBlueDim.copy(alpha = 0.35f),
+                    border = BorderStroke(1.dp, BrandBlue.copy(alpha = 0.5f))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = BrandBlueBright)
+                        Text(statusText, style = MaterialTheme.typography.bodySmall, color = TextPrimary)
+                    }
+                }
+            }
+
             if (errorMsg != null) {
-                ErrorBanner(errorMsg!!)
+                ErrorBanner(errorMsg!!, modifier = Modifier.testTag("auth_error_banner"))
+            }
+
+            if (showShaDiagnostics) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth().testTag("auth_sha_diagnostics"),
+                    shape = RoundedCornerShape(12.dp),
+                    color = SurfaceObsidian,
+                    border = BorderStroke(1.dp, StatusWarning.copy(alpha = 0.55f))
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            "Firebase SHA-1 Check (installed APK)",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = StatusWarning
+                        )
+                        Text(
+                            "Package: ${signingInfo.packageName}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextSecondary
+                        )
+                        Text(
+                            "SHA-1: ${signingInfo.sha1}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextPrimary
+                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    copyToClipboard(context, "AI Workforce SHA-1", signingInfo.sha1)
+                                    copiedLabel = "SHA-1 copied!"
+                                }
+                            ) {
+                                Icon(Icons.Outlined.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Copy SHA-1")
+                            }
+                            if (copiedLabel != null) {
+                                Text(copiedLabel!!, style = MaterialTheme.typography.labelSmall, color = StatusSuccess)
+                            }
+                        }
+                    }
+                }
             }
 
             Button(
                 onClick = {
                     isLoading = true
                     errorMsg = null
+                    showShaDiagnostics = false
+                    copiedLabel = null
+                    statusText = "Starting Google Sign-In..."
                     onGoogleSignInClicked(
                         context = context,
                         credentialManager = credentialManager,
                         scope = scope,
+                        onStatusUpdate = { status -> statusText = status },
                         onAuthSuccess = {
+                            statusText = "Signed in! Opening dashboard..."
                             isLoading = false
                             onAuthSuccess()
                         },
-                        onAuthError = { msg ->
+                        onAuthError = { msg, showSha ->
+                            statusText = ""
                             isLoading = false
                             errorMsg = msg
+                            showShaDiagnostics = showSha
                         },
-                        onAuthCancelled = { isLoading = false }
+                        onAuthCancelled = { msg, showSha ->
+                            statusText = ""
+                            isLoading = false
+                            errorMsg = msg
+                            showShaDiagnostics = showSha
+                        }
                     )
                 },
                 enabled = !isLoading,

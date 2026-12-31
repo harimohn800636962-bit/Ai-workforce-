@@ -19,8 +19,16 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: Set up Gradle
+      - name: Set up Gradle 9.3.1
         uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
+
+      - name: Accept Android SDK licenses
+        run: |
+          if [ -n "${ANDROID_HOME:-}" ] && [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          fi
 
       - name: Prepare .env file
         run: |
@@ -43,12 +51,18 @@ jobs:
               -validity 10000 \
               -dname "CN=Android Debug,O=Android,C=US"
           fi
-          echo "=== Signing Certificate SHA-1 (add to Firebase Console if using Google Sign-In) ==="
-          keytool -list -v -keystore debug.keystore -alias androiddebugkey -storepass android -keypass android | grep -E "SHA1:|SHA256:" || true
+          FINGERPRINTS=$(keytool -list -v -keystore debug.keystore -alias androiddebugkey -storepass android -keypass android | grep -E "SHA1:|SHA256:" || true)
+          echo "=== Signing Fingerprints (add to Firebase Console for Google Sign-In) ==="
+          echo "$FINGERPRINTS"
+          {
+            echo "### Android Signing Fingerprints for Firebase Console"
+            echo "Add these to **Firebase Console → Project Settings → Android App (\`com.aistudio.aiworkforce.kqxrmv\`)**:"
+            echo '```'
+            echo "$FINGERPRINTS"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
-    
-
-      - name: Build debug APK
+      - name: Build debug APK (without gradlew)
         run: gradle :app:assembleDebug --no-daemon
 
       - name: Prepare AI-WORKFORCE.apk
