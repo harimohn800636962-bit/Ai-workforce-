@@ -116,6 +116,7 @@ dependencies {
   releaseImplementation(libs.firebase.appcheck.recaptcha)
   releaseImplementation(libs.firebase.appcheck.playintegrity)
   debugImplementation(libs.firebase.appcheck.debug)
+  implementation(libs.androidx.work.runtime.ktx)
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.coroutines.core)
   implementation(libs.logging.interceptor)

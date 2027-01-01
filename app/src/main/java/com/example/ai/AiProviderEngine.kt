@@ -398,6 +398,81 @@ class AiProviderEngine {
         )
     }
 
+    suspend fun chatWithAiHeadStream(
+        history: List<Pair<String, String>>, // Pair(role="user"|"model", text)
+        userMessage: String,
+        workspaceContext: String,
+        onStreamUpdate: (String) -> Unit
+    ): AiExecutionResult {
+        val startMs = System.currentTimeMillis()
+        val systemText = buildString {
+            appendLine("You are AI HEAD — the JARVIS-style central voice intelligence of AI Workforce.")
+            appendLine("Respond naturally, concisely (2-5 clear sentences suitable for voice playback unless details are requested), in the user's language (English, Hindi, or Hinglish).")
+            appendLine("Never claim an external action (sending email, placing calls, changing tokens, connecting apps) already happened unless confirmed by the user or backend.")
+            if (workspaceContext.isNotBlank()) {
+                appendLine("\nLIVE WORKSPACE STATE:")
+                appendLine(workspaceContext.take(2500))
+            }
+        }
+        val fbHistory = history.takeLast(12).map { (role, text) ->
+            content(role) { text(text) }
+        }
+        val (reply, modelUsed) = runWithFallback(
+            primaryTextModel(systemText),
+            fallbackTextModel(systemText)
+        ) { model, modelId ->
+            val chat = model.startChat(history = fbHistory)
+            val sb = StringBuilder()
+            chat.sendMessageStream(userMessage).collect { chunk ->
+                val delta = chunk.text
+                if (!delta.isNullOrEmpty()) {
+                    sb.append(delta)
+                    onStreamUpdate(sb.toString())
+                }
+            }
+            Pair(sb.toString(), modelId)
+        }
+        require(reply.isNotBlank()) { "AI HEAD returned an empty response." }
+        return AiExecutionResult(
+            text = reply,
+            estimatedTokens = estimateTokens(systemText, userMessage, reply),
+            latencyMs = (System.currentTimeMillis() - startMs).coerceAtLeast(1L),
+            modelUsed = modelUsed
+        )
+    }
+
+    suspend fun runCoordinationMeeting(
+        topic: String,
+        agents: List<AgentRecord>,
+        workspaceContext: String,
+        onStreamUpdate: (String) -> Unit
+    ): AiExecutionResult {
+        val startMs = System.currentTimeMillis()
+        val roster = agents.filter { it.enabled }.joinToString("\n") {
+            "- ${it.name} (${it.role}): completed=${it.tasksCompleted}, failed=${it.tasksFailed}"
+        }
+        val prompt = buildString {
+            appendLine("Run a concise, structured AI Agent Coordination Meeting on:")
+            appendLine(topic.ifBlank { "Current workspace priorities, blockers, and next actions" })
+            appendLine("\nPARTICIPATING AGENTS:")
+            appendLine(roster.ifBlank { "- Research Agent\n- Developer Agent\n- Project Manager Agent" })
+            if (workspaceContext.isNotBlank()) {
+                appendLine("\nLIVE CONTEXT:")
+                appendLine(workspaceContext.take(3500))
+            }
+            appendLine("\nFormat output with sections: 1) Agent Updates 2) Decisions & Dependencies 3) Risks & Assumptions 4) Pending Human Approvals 5) Next Delegated Actions. Never fabricate completed external actions.")
+        }
+        return runAgentTaskStream(
+            agent = AgentRecord(
+                name = "AI Workforce Meeting Chair",
+                systemInstructions = "You chair internal coordination meetings for AI Workforce agents. Understand English, Hindi, and Hinglish. Synthesize real context strictly, flag assumptions, and keep outputs executive-ready."
+            ),
+            prompt = prompt,
+            sharedContext = "",
+            onStreamUpdate = onStreamUpdate
+        ).copy(latencyMs = (System.currentTimeMillis() - startMs).coerceAtLeast(1L))
+    }
+
     suspend fun testProviderConnection(provider: ProviderRecord): Result<String> {
         val type = safeEnum(provider.providerType, ProviderType.CUSTOM_PROXY)
         return try {

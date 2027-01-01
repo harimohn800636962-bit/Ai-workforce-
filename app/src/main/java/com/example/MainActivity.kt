@@ -1,7 +1,9 @@
 package com.example
 
+import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -23,10 +25,12 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.ai.AiProviderEngine
 import com.example.core.AssistantIntent
 import com.example.core.AutoApiDiscoveryEngine
+import com.example.core.WorkforceNotifier
 import com.example.core.configureAppCheck
 import com.example.data.*
 import com.example.ui.WorkforceDestination
 import com.example.ui.WorkforceViewModel
+import com.example.ui.components.AiHeadOverlay
 import com.example.ui.components.ErrorBanner
 import com.example.ui.primaryBottomDestinations
 import com.example.ui.screens.*
@@ -42,8 +46,12 @@ class MainActivity : ComponentActivity() {
 
         // Step 1: Configure Firebase App Check with launch intent BEFORE UI or ViewModels.
         configureAppCheck(this, intent)
+        WorkforceNotifier.ensureChannel(this)
 
-        enableEdgeToEdge()
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+        )
 
         setContent {
             AIWorkforceTheme {
@@ -82,7 +90,8 @@ private fun WorkforceRoot() {
                     initializer {
                         WorkforceViewModel(
                             repository = WorkforceRepository(context.applicationContext),
-                            aiEngine = AiProviderEngine()
+                            aiEngine = AiProviderEngine(),
+                            appContext = context.applicationContext
                         )
                     }
                 }
@@ -131,6 +140,7 @@ private fun WorkforceAppShell(vm: WorkforceViewModel) {
     val eventsState by vm.eventsState.collectAsStateWithLifecycle()
     val managerState by vm.managerState.collectAsStateWithLifecycle()
     val factoryState by vm.factoryState.collectAsStateWithLifecycle()
+    val aiHeadState by vm.aiHeadState.collectAsStateWithLifecycle()
 
     val agents = (agentsState as? LoadableState.Success)?.data.orEmpty()
     val teams = (teamsState as? LoadableState.Success)?.data.orEmpty()
@@ -147,6 +157,10 @@ private fun WorkforceAppShell(vm: WorkforceViewModel) {
     val events = (eventsState as? LoadableState.Success)?.data.orEmpty()
 
     val pendingApprovalsCount = approvals.count { it.status == ApprovalStatus.PENDING.name }
+    val activeAgentsCount = agents.count { it.enabled }
+    val queuedTasksCount = tasks.count { it.status == TaskStatus.QUEUED.name || it.status == TaskStatus.PENDING.name }
+    val runningTasksCount = tasks.count { it.status == TaskStatus.RUNNING.name }
+    val connectedAppsCount = connectors.count { it.status == ConnectorStatus.CONNECTED.name }
     val firstSyncError = listOf(agentsState, tasksState, approvalsState, providersState)
         .filterIsInstance<LoadableState.Error>()
         .firstOrNull()?.message
@@ -155,6 +169,7 @@ private fun WorkforceAppShell(vm: WorkforceViewModel) {
         WorkforceDestination.entries.groupBy { it.section }
     }
 
+    Box(modifier = Modifier.fillMaxSize()) {
     ModalNavigationDrawer(
         drawerState = drawerState,
         drawerContent = {
@@ -374,5 +389,39 @@ private fun WorkforceAppShell(vm: WorkforceViewModel) {
                 }
             }
         }
+    }
+
+        // Persistent JARVIS-style floating AI HEAD accessible over all 18 consoles
+        AiHeadOverlay(
+            aiHeadState = aiHeadState,
+            activeAgentsCount = activeAgentsCount,
+            queuedTasksCount = queuedTasksCount,
+            runningTasksCount = runningTasksCount,
+            pendingApprovalsCount = pendingApprovalsCount,
+            connectedAppsCount = connectedAppsCount,
+            isQueueExecuting = managerState.isExecutingQueue,
+            briefingSummary = vm.buildVoiceBriefingSummary(),
+            onSendMessage = vm::sendAiHeadMessage,
+            onClearChat = vm::clearAiHeadChat,
+            onAutoCreateAgent = vm::autoCreateTestAndRegisterAgent,
+            onAutoCreateTeam = vm::autoCreateTeamAndDelegate,
+            onRunMeeting = vm::runAgentCoordinationMeeting,
+            onPlanAndQueueObjective = vm::planObjective,
+            onRunQueuedTasks = vm::runQueuedTasks,
+            onNavigate = { activeDest = it },
+            onOpenConnectHub = { query ->
+                hubInitialSearch = query
+                activeDest = WorkforceDestination.CONNECT_HUB
+            },
+            onOpenEmailDraft = { body ->
+                val ok = AutoApiDiscoveryEngine.openEmailDraft(context, "", "Draft from AI Workforce", body)
+                vm.notify(if (ok) "Email draft opened." else "No email app available.")
+            },
+            onOpenCalendarDraft = { title ->
+                val ok = AutoApiDiscoveryEngine.openCalendarEventDraft(context, title.take(60), managerState.objectiveInput, "")
+                vm.notify(if (ok) "Calendar draft opened." else "No calendar app available.")
+            },
+            onNotify = vm::notify
+        )
     }
 }

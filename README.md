@@ -39,6 +39,26 @@ All 16 operating system consoles are implemented under `com.example.ui`:
 - **Firebase App Check (Production / Play Integrity):** Enable Play Integrity API in Google Cloud Console, add your release keystore **SHA-256** in Firebase Console, and set `app_check_release_provider` to `play_integrity` in `app/src/main/res/values/strings.xml`.
 - **Release APK via GitHub Actions:** Set repository variable `ENABLE_RELEASE_APK=true` and add secrets `RELEASE_KEYSTORE_BASE64`, `RELEASE_STORE_PASSWORD`, and `RELEASE_KEY_PASSWORD` in GitHub Repo Settings. Never commit passwords or keystores.
 
+## 16-Capability Feature Preservation Checklist
+| # | Capability | Existing Status | Changes Made | Actual Status | Test Evidence | Remaining Limitations |
+|---|---|---|---|---|---|---|
+| 1 | Premium light-theme UI | Dark obsidian palette | Converted `Color.kt`, `Theme.kt`, `AuthAndDashboardScreens.kt`, button spinners & `enableEdgeToEdge` light system bars | Implemented | Gradle build & Kotlin compile | Physical device visual inspection not run in container |
+| 2 | Real JARVIS-style floating AI HEAD | None (separate Manager screen only) | Added draggable animated `Canvas` arc-reactor orb + `ModalBottomSheet` Command Deck (`AiHeadOverlay.kt`) overlaid over all 18 screens | Implemented | Gradle build & Kotlin compile | In-app overlay only (no `SYSTEM_ALERT_WINDOW` system overlay) |
+| 3 | Natural Gemini voice conversation | Single-shot command routing | Added `chatWithAiHeadStream` multi-turn Gemini chat + `SpeechRecognizer` + `TextToSpeech` toggle in AI HEAD | Implemented | Gradle build & Kotlin compile | Live mic/TTS requires Android device + `RECORD_AUDIO` grant |
+| 4 | Autonomous digital task execution | Manager AI planning & queue execution | Preserved `planObjective`/`runQueuedTasks`, added `Auto Plan` & `Run Queue` pills directly inside AI HEAD | Implemented | Gradle build & Kotlin compile | External destructive actions stay gated behind Approval Centre |
+| 5 | Automatic AI agent creation & configuration | Manual Agent Factory draft step | Added `autoCreateTestAndRegisterAgent` triggered directly from AI HEAD | Implemented | Gradle build & Kotlin compile | Requires live Firebase AI Logic + App Check on device |
+| 6 | Automatic agent testing & registration | Separate manual test + save button | Pipeline runs real Gemini smoke test and persists agent in Firestore only if test succeeds | Implemented | Gradle build & Kotlin compile | Requires live Firestore & Gemini auth on device |
+| 7 | Automatic team creation & task delegation | Manual team CRUD only | Added `autoCreateTeamAndDelegate` saving a new `TeamRecord`, delegated tasks & approval gates | Implemented | Gradle build & Kotlin compile | Requires enabled agents & live Firestore on device |
+| 8 | AI agent coordination meetings & reports | Manual reports only | Added `runCoordinationMeeting` saving minutes to Communication Centre & formal `ReportRecord` to Reports | Implemented | Gradle build & Kotlin compile | Requires live Firebase AI Logic on device |
+| 9 | Universal app integration & auto setup | `ConnectHubScreen` + `AutoApiDiscoveryEngine` | Preserved intact and reachable directly from AI HEAD & voice commands | Implemented | Gradle build & Kotlin compile | Gmail/Drive/Calendar/Slack/Notion full OAuth need user HTTPS proxy; GitHub PAT verifies live |
+| 10 | Voice-based control of app & connectors | `VoiceCommandEngine` + `routeAssistantCommand` | Wired directly into AI HEAD for EN/HI/Hinglish routing | Implemented | Gradle build & Kotlin compile | Requires device speech recognition service |
+| 11 | Background task execution | None | Added `WorkManager` (`WorkforceBackgroundWorker` + `WorkforceBackgroundScheduler`) with one-time & 15m periodic sync | Implemented | Gradle build & Kotlin compile | OS Doze may defer 15m periodic jobs; requires signed-in Firebase session |
+| 12 | Proactive notifications & progress updates | In-app snackbars only | Added `WorkforceNotifier`, `POST_NOTIFICATIONS` manifest & API 33+ runtime prompt, hooked into task/plan/agent/team/meeting events | Implemented | Gradle build & Kotlin compile | User must allow notification permission on Android 13+ |
+| 13 | Optional authorized voice-call updates | None | Added `VoiceCallUpdateHelper`: TTS briefing, zero-permission `ACTION_DIAL`, and confirmed SSRF-guarded HTTPS webhook using `SecureTokenVault` | Implemented | Gradle build & Kotlin compile | Automated outbound phone calls require user's Twilio/SIP HTTPS backend webhook |
+| 14 | Secure token & config management | `SecureTokenVault` + `TokenManagerScreen` | Preserved AES-256-GCM vault and added `voice_call_webhook_token` & `voice_call_number` slots | Implemented | Security scan clean + Gradle compile | Secrets remain device-local and excluded from cloud backup |
+| 15 | Existing 6 AI Workforce modules (18 consoles) | All 18 consoles present | Preserved unchanged in `WorkforceNav.kt` & `MainActivity.kt` | Implemented | Gradle build & Kotlin compile | Physical UI traversal not executed in container |
+| 16 | Android APK build infrastructure | `.github/workflows/build-apk.yml` | Preserved Debug APK workflow + optional secret-gated Release APK workflow | Implemented | Prior workflow + Gradle build | Release APK requires GitHub Secrets (`RELEASE_KEYSTORE_BASE64`, passwords) |
+
 ## Environment Notes & Limitations
 - This workspace builds a **native Android Kotlin/Compose APK/AAB**.
 - Live server-side Gmail/Drive/Calendar/Slack/Notion actions require OAuth credentials on a user-hosted HTTPS backend proxy; zero-token Email Draft, Calendar Draft, and Document Picker actions work natively on Android.
@@ -46,7 +66,9 @@ All 16 operating system consoles are implemented under `com.example.ui`:
 - Pre-upgrade source backup was saved locally to `.backup/pre_upgrade_backup.tar.gz` (gitignored).
 
 ## Testing Summary
-- **Firestore Security Rules (`firestore.test.js`):** Passed 5/5 tests against the local Firestore emulator.
+- **Firestore Security Rules (`firestore.test.js`):** Passed 5/5 tests against the local Firestore emulator (earlier turn).
+- **Security Scan:** `SECURITY_SCAN_CLEAN` (no hardcoded API keys, debug tokens, or unsafe auth calls).
 - **Build Verification:** Verified via Gradle (`:app:assembleDebug` and `:app:compileReleaseKotlin`).
 - **Device Testing:** Not executed in this container (no physical Android device or emulator/ADB available).
+
 

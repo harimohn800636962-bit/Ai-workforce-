@@ -136,6 +136,22 @@ object TokenVaultCatalog {
             minLength = 8
         ),
         TokenVaultSlot(
+            id = "voice_call_webhook_token",
+            label = "Voice-Call Webhook Bearer Token (Optional)",
+            category = VaultSlotCategory.BACKEND,
+            description = "Authorized token for your optional server-side Twilio/SIP voice-call briefing proxy. Never required for on-device voice briefings or Android Dialer.",
+            helperHint = "Used only when you explicitly confirm a voice-call update.",
+            minLength = 8
+        ),
+        TokenVaultSlot(
+            id = "voice_call_number",
+            label = "Preferred Callback Number (Optional)",
+            category = VaultSlotCategory.BACKEND,
+            description = "Stored encrypted locally for one-tap Dialer or authorized voice-call briefing updates.",
+            helperHint = "Include country code (e.g. +91...). Never shared with Firestore.",
+            minLength = 8
+        ),
+        TokenVaultSlot(
             id = "firebase_app_check_auto",
             label = "Firebase App Check (Auto-Managed)",
             category = VaultSlotCategory.FIREBASE,

@@ -175,7 +175,7 @@ fun ManagerScreen(
                         colors = ButtonDefaults.buttonColors(containerColor = BrandBlue)
                     ) {
                         if (state.isPlanning) {
-                            CircularProgressIndicator(Modifier.size(18.dp), color = TextPrimary, strokeWidth = 2.dp)
+                            CircularProgressIndicator(Modifier.size(18.dp), color = androidx.compose.ui.graphics.Color.White, strokeWidth = 2.dp)
                             Spacer(Modifier.width(8.dp))
                             Text("Planning...")
                         } else {

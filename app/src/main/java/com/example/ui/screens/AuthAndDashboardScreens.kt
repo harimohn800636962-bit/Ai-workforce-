@@ -75,7 +75,7 @@ fun AuthScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(
-                Brush.verticalGradient(listOf(BgVoid, BgCharcoal, Color(0xFF101627)))
+                Brush.verticalGradient(listOf(Color(0xFFFFFFFF), BgCharcoal, Color(0xFFE0ECFF)))
             )
             .safeDrawingPadding()
             .padding(24.dp),
@@ -241,7 +241,7 @@ fun AuthScreen(
                 if (isLoading) {
                     CircularProgressIndicator(
                         modifier = Modifier.size(22.dp),
-                        color = TextPrimary,
+                        color = Color.White,
                         strokeWidth = 2.dp
                     )
                     Spacer(Modifier.width(12.dp))
@@ -308,7 +308,7 @@ fun DashboardScreen(
                             .fillMaxSize()
                             .background(
                                 Brush.horizontalGradient(
-                                    listOf(BgVoid.copy(alpha = 0.94f), BgVoid.copy(alpha = 0.68f), BgVoid.copy(alpha = 0.25f))
+                                    listOf(Color.White.copy(alpha = 0.96f), Color.White.copy(alpha = 0.80f), Color.White.copy(alpha = 0.30f))
                                 )
                             )
                     )

@@ -3,21 +3,22 @@ package com.example.ui.theme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
-import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
-private val WorkforceDarkColorScheme = darkColorScheme(
+private val WorkforceLightColorScheme = lightColorScheme(
     primary = BrandBlue,
-    onPrimary = TextPrimary,
+    onPrimary = Color.White,
     primaryContainer = BrandBlueDim,
     onPrimaryContainer = BrandBlueBright,
     secondary = BrandViolet,
-    onSecondary = TextPrimary,
+    onSecondary = Color.White,
     secondaryContainer = BrandVioletDim,
     onSecondaryContainer = BrandVioletBright,
     tertiary = StatusCyan,
-    onTertiary = BgVoid,
+    onTertiary = Color.White,
     tertiaryContainer = StatusCyanContainer,
     onTertiaryContainer = StatusCyan,
     background = BgCharcoal,
@@ -26,15 +27,15 @@ private val WorkforceDarkColorScheme = darkColorScheme(
     onSurface = TextPrimary,
     surfaceVariant = SurfaceElevated,
     onSurfaceVariant = TextSecondary,
-    surfaceContainerLowest = BgVoid,
+    surfaceContainerLowest = SurfaceObsidian,
     surfaceContainerLow = BgCharcoal,
-    surfaceContainer = SurfaceObsidian,
+    surfaceContainer = BgVoid,
     surfaceContainerHigh = SurfaceElevated,
     surfaceContainerHighest = SurfaceHigh,
     outline = BorderSubtle,
     outlineVariant = BorderGlow,
     error = StatusError,
-    onError = TextPrimary,
+    onError = Color.White,
     errorContainer = StatusErrorContainer,
     onErrorContainer = StatusError,
 )
@@ -52,7 +53,7 @@ fun AIWorkforceTheme(
     content: @Composable () -> Unit
 ) {
     MaterialTheme(
-        colorScheme = WorkforceDarkColorScheme,
+        colorScheme = WorkforceLightColorScheme,
         typography = Typography,
         shapes = WorkforceShapes,
         content = content

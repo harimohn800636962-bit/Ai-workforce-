@@ -82,7 +82,7 @@ fun AgentLibraryScreen(
                     modifier = Modifier.testTag("factory_generate_button")
                 ) {
                     if (factoryState.isGenerating) {
-                        CircularProgressIndicator(Modifier.size(18.dp), color = TextPrimary, strokeWidth = 2.dp)
+                        CircularProgressIndicator(Modifier.size(18.dp), color = androidx.compose.ui.graphics.Color.White, strokeWidth = 2.dp)
                         Spacer(Modifier.width(8.dp))
                         Text("Generating...")
                     } else {

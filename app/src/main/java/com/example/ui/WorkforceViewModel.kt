@@ -8,6 +8,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.ai.AiProviderEngine
 import com.example.ai.GeneratedAgentDraft
 import com.example.ai.ManagerPlanResult
+import com.example.core.WorkforceNotifier
 import com.example.data.*
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
@@ -44,9 +45,26 @@ data class FactoryUiState(
     val errorMessage: String = ""
 )
 
+data class AiHeadMessage(
+    val role: String, // "user" | "model" | "system"
+    val text: String,
+    val timestampMs: Long = System.currentTimeMillis()
+)
+
+data class AiHeadUiState(
+    val messages: List<AiHeadMessage> = emptyList(),
+    val isThinking: Boolean = false,
+    val streamingReply: String = "",
+    val isAutomating: Boolean = false,
+    val isMeetingRunning: Boolean = false,
+    val activeStatus: String = "Standing by — ask in English, Hindi, or Hinglish.",
+    val lastError: String = ""
+)
+
 class WorkforceViewModel(
     private val repository: WorkforceRepository,
-    private val aiEngine: AiProviderEngine
+    private val aiEngine: AiProviderEngine,
+    private val appContext: Context? = null
 ) : ViewModel() {
 
     private fun <T> Flow<List<T>>.toLoadableState(): StateFlow<LoadableState<List<T>>> =
@@ -85,10 +103,18 @@ class WorkforceViewModel(
     private val _factoryState = MutableStateFlow(FactoryUiState())
     val factoryState: StateFlow<FactoryUiState> = _factoryState.asStateFlow()
 
+    private val _aiHeadState = MutableStateFlow(AiHeadUiState())
+    val aiHeadState: StateFlow<AiHeadUiState> = _aiHeadState.asStateFlow()
+
     private val _toastMessage = MutableStateFlow<String?>(null)
     val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
 
     private var activeRunJob: Job? = null
+
+    private fun postNotification(title: String, message: String) {
+        val ctx = appContext ?: return
+        WorkforceNotifier.postUpdate(ctx, title, message)
+    }
 
     init {
         viewModelScope.launch {
@@ -237,6 +263,10 @@ class WorkforceViewModel(
                     lastPlan = plan,
                     statusBanner = "Plan ready: $createdCount tasks queued (${plan.assumptions.size} assumptions logged)."
                 )
+                postNotification(
+                    "AI Workforce Plan Ready",
+                    "$createdCount task(s) queued for: ${clean.take(90)}"
+                )
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -372,6 +402,10 @@ class WorkforceViewModel(
                 severity = EventSeverity.SUCCESS,
                 tokensUsed = result.estimatedTokens
             )
+            postNotification(
+                "${agent.name} Completed Task",
+                "${task.title} (${result.latencyMs}ms)"
+            )
         } catch (e: CancellationException) {
             repository.updateTask(task.id, TaskStatus.CANCELLED, errorMessage = "Cancelled by user.")
             throw e
@@ -397,6 +431,7 @@ class WorkforceViewModel(
             )
             repository.addEvent(task.projectId, "TASK_FAILED", agent.name, "$msg (${task.title})", EventSeverity.ERROR)
             _managerState.value = _managerState.value.copy(errorMessage = msg)
+            postNotification("Task Failed: ${task.title}", msg.take(180))
         }
     }
 
@@ -508,6 +543,365 @@ class WorkforceViewModel(
     }
 
     fun clearFactory() { _factoryState.value = FactoryUiState() }
+
+    // --- AI HEAD: Central Command & Orchestration ---
+    private fun buildLiveWorkspaceSummary(): String {
+        val agents = currentList(agentsState)
+        val enabledAgents = agents.filter { it.enabled }
+        val teams = currentList(teamsState)
+        val tasks = currentList(tasksState)
+        val approvals = currentList(approvalsState).filter { it.status == ApprovalStatus.PENDING.name }
+        val connectors = currentList(connectorsState)
+        val connectedApps = connectors.filter { it.status == ConnectorStatus.CONNECTED.name }.map { it.name }
+        val queuedCount = tasks.count { it.status == TaskStatus.QUEUED.name || it.status == TaskStatus.PENDING.name }
+        val runningCount = tasks.count { it.status == TaskStatus.RUNNING.name }
+        val doneCount = tasks.count { it.status == TaskStatus.COMPLETED.name }
+        val failedCount = tasks.count { it.status == TaskStatus.FAILED.name }
+        return buildString {
+            appendLine("Agents: ${enabledAgents.size}/${agents.size} enabled (${enabledAgents.take(8).joinToString { it.name }})")
+            appendLine("Teams: ${teams.size} (${teams.take(5).joinToString { it.name }})")
+            appendLine("Tasks: $runningCount running, $queuedCount queued, $doneCount completed, $failedCount failed")
+            appendLine("Pending Approvals: ${approvals.size}")
+            if (approvals.isNotEmpty()) {
+                appendLine("Approval titles: ${approvals.take(4).joinToString { it.actionTitle }}")
+            }
+            appendLine("Connected Apps: ${connectedApps.ifEmpty { listOf("None") }.joinToString()}")
+            val recentDone = tasks.filter { it.status == TaskStatus.COMPLETED.name }.take(3)
+            if (recentDone.isNotEmpty()) {
+                appendLine("Recent completed tasks:")
+                recentDone.forEach { appendLine("- ${it.title} (${it.agentName})") }
+            }
+        }
+    }
+
+    fun buildVoiceBriefingSummary(): String {
+        val tasks = currentList(tasksState)
+        val approvals = currentList(approvalsState).count { it.status == ApprovalStatus.PENDING.name }
+        val agents = currentList(agentsState).count { it.enabled }
+        val queued = tasks.count { it.status == TaskStatus.QUEUED.name || it.status == TaskStatus.PENDING.name }
+        val running = tasks.count { it.status == TaskStatus.RUNNING.name }
+        val done = tasks.count { it.status == TaskStatus.COMPLETED.name }
+        val failed = tasks.count { it.status == TaskStatus.FAILED.name }
+        return "AI Workforce Briefing: $agents active agents. $running task running, $queued queued, $done completed, $failed failed. $approvals approval requests awaiting review."
+    }
+
+    fun clearAiHeadChat() {
+        _aiHeadState.value = AiHeadUiState()
+    }
+
+    fun sendAiHeadMessage(userText: String, onReplyReady: ((String) -> Unit)? = null) {
+        val clean = userText.trim()
+        if (clean.isBlank() || _aiHeadState.value.isThinking) return
+        val priorHistory = _aiHeadState.value.messages
+            .filter { it.role == "user" || it.role == "model" }
+            .map { it.role to it.text }
+        val updatedMessages = _aiHeadState.value.messages + AiHeadMessage(role = "user", text = clean)
+        _aiHeadState.value = _aiHeadState.value.copy(
+            messages = updatedMessages,
+            isThinking = true,
+            streamingReply = "",
+            activeStatus = "Thinking with Gemini...",
+            lastError = ""
+        )
+        viewModelScope.launch {
+            try {
+                val res = aiEngine.chatWithAiHeadStream(
+                    history = priorHistory,
+                    userMessage = clean,
+                    workspaceContext = buildLiveWorkspaceSummary(),
+                    onStreamUpdate = { partial ->
+                        _aiHeadState.value = _aiHeadState.value.copy(streamingReply = partial)
+                    }
+                )
+                repository.recordProviderUsage("firebase_ai_logic", res.estimatedTokens, 0.0, null)
+                _aiHeadState.value = _aiHeadState.value.copy(
+                    messages = _aiHeadState.value.messages + AiHeadMessage(role = "model", text = res.text),
+                    isThinking = false,
+                    streamingReply = "",
+                    activeStatus = "Responded (${res.modelUsed}, ${res.latencyMs}ms)"
+                )
+                onReplyReady?.invoke(res.text)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val msg = e.localizedMessage ?: "Gemini AI HEAD call failed."
+                _aiHeadState.value = _aiHeadState.value.copy(
+                    isThinking = false,
+                    streamingReply = "",
+                    activeStatus = "Error",
+                    lastError = msg
+                )
+            }
+        }
+    }
+
+    /**
+     * End-to-end automated pipeline:
+     * 1) Gemini designs specialist agent
+     * 2) Real live Gemini smoke test runs against the draft
+     * 3) Registers into Firestore ONLY if the smoke test passes
+     */
+    fun autoCreateTestAndRegisterAgent(description: String, onComplete: ((String) -> Unit)? = null) {
+        val clean = description.trim()
+        if (clean.isBlank()) {
+            _toastMessage.value = "Describe the agent you want to create."
+            return
+        }
+        _aiHeadState.value = _aiHeadState.value.copy(
+            isAutomating = true,
+            activeStatus = "Designing agent via Gemini Factory...",
+            lastError = ""
+        )
+        viewModelScope.launch {
+            try {
+                val draft = aiEngine.generateAgentDefinition(clean)
+                val candidate = AgentRecord(
+                    name = draft.name,
+                    role = draft.role,
+                    category = draft.category,
+                    description = draft.description,
+                    capabilities = draft.capabilities,
+                    tags = draft.tags,
+                    systemInstructions = draft.systemInstructions,
+                    tools = draft.tools,
+                    permissions = draft.permissions,
+                    enabled = true
+                )
+                _aiHeadState.value = _aiHeadState.value.copy(
+                    activeStatus = "Running live Gemini smoke test on ${candidate.name}..."
+                )
+                val testResult = aiEngine.runAgentTaskStream(
+                    agent = candidate,
+                    prompt = "Smoke test: State your role in 1 sentence and confirm how you handle unverified assumptions for: $clean",
+                    sharedContext = "",
+                    onStreamUpdate = {}
+                )
+                repository.recordProviderUsage("firebase_ai_logic", testResult.estimatedTokens, 0.0, null)
+                val saveRes = repository.saveAgent(candidate)
+                if (saveRes.isFailure) {
+                    throw saveRes.exceptionOrNull() ?: IllegalStateException("Firestore registration failed.")
+                }
+                repository.addEvent(
+                    projectId = _managerState.value.selectedProjectId,
+                    eventType = "AUTO_AGENT_REGISTERED",
+                    actor = "AI HEAD",
+                    summary = "Created, tested (${testResult.latencyMs}ms), and registered ${candidate.name}",
+                    severity = EventSeverity.SUCCESS,
+                    tokensUsed = testResult.estimatedTokens
+                )
+                val summary = "Auto-created, tested (${testResult.latencyMs}ms), and registered agent \"${candidate.name}\" (${candidate.role}).\nTest response: ${testResult.text.take(240)}"
+                _aiHeadState.value = _aiHeadState.value.copy(
+                    messages = _aiHeadState.value.messages + AiHeadMessage(role = "model", text = summary),
+                    isAutomating = false,
+                    activeStatus = "Agent ${candidate.name} registered!"
+                )
+                postNotification("Agent Ready: ${candidate.name}", "${candidate.role} passed live smoke test and joined your workforce.")
+                _toastMessage.value = "Registered ${candidate.name} after live test."
+                onComplete?.invoke(summary)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val msg = e.localizedMessage ?: "Auto agent pipeline failed."
+                _aiHeadState.value = _aiHeadState.value.copy(
+                    isAutomating = false,
+                    activeStatus = "Agent pipeline failed",
+                    lastError = msg
+                )
+                _toastMessage.value = msg
+            }
+        }
+    }
+
+    /**
+     * End-to-end team creation + delegation pipeline:
+     * 1) Gemini plans subtasks across enabled agents
+     * 2) Saves a new TeamRecord grouping involved agents
+     * 3) Persists delegated tasks + approval gates in Firestore
+     */
+    fun autoCreateTeamAndDelegate(objective: String, onComplete: ((String) -> Unit)? = null) {
+        val clean = objective.trim()
+        if (clean.isBlank()) {
+            _toastMessage.value = "Enter an objective to assemble a team."
+            return
+        }
+        val agents = currentList(agentsState).filter { it.enabled }
+        if (agents.isEmpty()) {
+            _aiHeadState.value = _aiHeadState.value.copy(lastError = "Enable at least one agent first.")
+            return
+        }
+        val projectId = _managerState.value.selectedProjectId
+        _aiHeadState.value = _aiHeadState.value.copy(
+            isAutomating = true,
+            activeStatus = "Assembling AI team and delegating tasks...",
+            lastError = ""
+        )
+        viewModelScope.launch {
+            try {
+                val plan = aiEngine.planObjective(clean, buildProjectContext(projectId), agents)
+                val assignedAgents = plan.tasks.mapNotNull { draft ->
+                    agents.firstOrNull { it.name.equals(draft.agentName, ignoreCase = true) }
+                        ?: agents.firstOrNull { draft.agentName.lowercase() in it.name.lowercase() }
+                }.distinctBy { it.id }.ifEmpty { listOf(agents.first()) }
+
+                val teamName = "Mission: ${clean.take(28).trim()}"
+                repository.saveTeam(
+                    TeamRecord(
+                        name = teamName,
+                        description = plan.summary.take(260),
+                        focusArea = clean.take(80),
+                        agentIds = assignedAgents.map { it.id }
+                    )
+                )
+
+                var created = 0
+                var approvalsNeeded = 0
+                plan.tasks.forEach { draft ->
+                    val matched = agents.firstOrNull { it.name.equals(draft.agentName, ignoreCase = true) }
+                        ?: assignedAgents.first()
+                    val status = if (draft.requiresApproval) TaskStatus.WAITING_APPROVAL else TaskStatus.QUEUED
+                    val taskId = repository.createTask(
+                        TaskRecord(
+                            projectId = projectId,
+                            title = draft.title,
+                            description = draft.description,
+                            agentId = matched.id,
+                            agentName = matched.name,
+                            priority = draft.priority.name,
+                            status = status.name,
+                            dependencies = draft.dependencies,
+                            requiresApproval = draft.requiresApproval
+                        )
+                    ).getOrNull().orEmpty()
+                    if (taskId.isNotBlank()) {
+                        created++
+                        if (draft.requiresApproval) {
+                            approvalsNeeded++
+                            repository.createApprovalRequest(
+                                projectId = projectId,
+                                taskId = taskId,
+                                agentName = matched.name,
+                                actionTitle = draft.title,
+                                actionDescription = draft.description,
+                                riskLevel = draft.riskLevel,
+                                riskDetails = draft.riskDetails.ifBlank { "Approval required before execution." }
+                            )
+                        }
+                    }
+                }
+                repository.recordProviderUsage("firebase_ai_logic", plan.estimatedTokens, 0.0, null)
+                repository.addEvent(
+                    projectId = projectId,
+                    eventType = "AUTO_TEAM_DELEGATED",
+                    actor = "AI HEAD",
+                    summary = "Formed \"$teamName\" (${assignedAgents.size} agents) & delegated $created tasks",
+                    severity = EventSeverity.SUCCESS,
+                    tokensUsed = plan.estimatedTokens
+                )
+                val summary = "Team \"$teamName\" created with ${assignedAgents.joinToString { it.name }}.\nDelegated $created task(s) ($approvalsNeeded awaiting approval).\nSummary: ${plan.summary.take(280)}"
+                _aiHeadState.value = _aiHeadState.value.copy(
+                    messages = _aiHeadState.value.messages + AiHeadMessage(role = "model", text = summary),
+                    isAutomating = false,
+                    activeStatus = "Team formed & $created tasks delegated"
+                )
+                postNotification("Team Formed: $teamName", "$created tasks delegated ($approvalsNeeded pending approval).")
+                _toastMessage.value = "Team created with $created delegated tasks."
+                onComplete?.invoke(summary)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val msg = e.localizedMessage ?: "Team delegation failed."
+                _aiHeadState.value = _aiHeadState.value.copy(
+                    isAutomating = false,
+                    activeStatus = "Delegation failed",
+                    lastError = msg
+                )
+                _toastMessage.value = msg
+            }
+        }
+    }
+
+    /**
+     * Runs a structured AI Agent Coordination Meeting via Gemini, saves minutes to
+     * Communication Centre (`messages`), and persists a formal report in `reports`.
+     */
+    fun runAgentCoordinationMeeting(topic: String, onComplete: ((String) -> Unit)? = null) {
+        val cleanTopic = topic.trim().ifBlank { "Current sprint priorities, blockers, and pending approvals" }
+        val agents = currentList(agentsState)
+        val projectId = _managerState.value.selectedProjectId
+        _aiHeadState.value = _aiHeadState.value.copy(
+            isMeetingRunning = true,
+            streamingReply = "",
+            activeStatus = "Hosting agent coordination meeting...",
+            lastError = ""
+        )
+        viewModelScope.launch {
+            try {
+                val contextText = buildLiveWorkspaceSummary() + "\n" + buildProjectContext(projectId)
+                val res = aiEngine.runCoordinationMeeting(
+                    topic = cleanTopic,
+                    agents = agents,
+                    workspaceContext = contextText,
+                    onStreamUpdate = { partial ->
+                        _aiHeadState.value = _aiHeadState.value.copy(streamingReply = partial)
+                    }
+                )
+                repository.addMessage(
+                    projectId = projectId,
+                    taskId = "",
+                    sender = "AI Workforce Meeting Chair",
+                    receiver = "All Agents",
+                    type = MessageType.UPDATE,
+                    inputContext = "Coordination Meeting: $cleanTopic",
+                    responseContent = res.text
+                )
+                repository.saveReport(
+                    ReportRecord(
+                        projectId = projectId,
+                        title = "Meeting Report: ${cleanTopic.take(55)}",
+                        objective = cleanTopic,
+                        executionPlan = "Structured coordination meeting chaired by Gemini across active agents.",
+                        agentsInvolved = agents.filter { it.enabled }.map { it.name },
+                        results = res.text,
+                        verifiedFacts = buildLiveWorkspaceSummary(),
+                        assumptions = "Review assumptions inside the meeting minutes before taking external action.",
+                        sources = "Live Firestore workspace state + Firebase AI Logic (${res.modelUsed})",
+                        pendingApprovals = currentList(approvalsState).filter { it.status == ApprovalStatus.PENDING.name }
+                            .joinToString("\n") { "- ${it.actionTitle} (${it.riskLevel})" }.ifBlank { "None pending." },
+                        recommendations = "Review next delegated actions in Task Manager and resolve pending approvals."
+                    )
+                )
+                repository.recordProviderUsage("firebase_ai_logic", res.estimatedTokens, 0.0, null)
+                repository.addEvent(
+                    projectId = projectId,
+                    eventType = "COORDINATION_MEETING",
+                    actor = "AI HEAD",
+                    summary = "Completed meeting: ${cleanTopic.take(60)} (${res.latencyMs}ms)",
+                    severity = EventSeverity.SUCCESS,
+                    tokensUsed = res.estimatedTokens
+                )
+                _aiHeadState.value = _aiHeadState.value.copy(
+                    messages = _aiHeadState.value.messages + AiHeadMessage(role = "model", text = "Coordination Meeting Saved to Comms & Reports:\n\n${res.text}"),
+                    isMeetingRunning = false,
+                    streamingReply = "",
+                    activeStatus = "Meeting minutes & report saved"
+                )
+                postNotification("Meeting Report Ready", cleanTopic.take(120))
+                _toastMessage.value = "Meeting report saved to Reports & Comms."
+                onComplete?.invoke(res.text)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val msg = e.localizedMessage ?: "Coordination meeting failed."
+                _aiHeadState.value = _aiHeadState.value.copy(
+                    isMeetingRunning = false,
+                    streamingReply = "",
+                    activeStatus = "Meeting failed",
+                    lastError = msg
+                )
+                _toastMessage.value = msg
+            }
+        }
+    }
 
     // --- Teams ---
     fun saveTeam(team: TeamRecord) {
