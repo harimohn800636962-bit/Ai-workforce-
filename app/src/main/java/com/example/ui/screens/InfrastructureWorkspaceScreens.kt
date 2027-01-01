@@ -17,12 +17,19 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
+import com.example.core.AppCheckTokenCheckResult
+import com.example.core.AppCheckTokenState
+import com.example.core.copyLocalDebugSecretToClipboard
+import com.example.core.getAppCheckDiagnostics
+import com.example.core.getAppSigningInfo
+import com.example.core.probeAppCheckToken
 import com.example.core.signOutUser
 import com.example.data.*
 import com.example.ui.components.*
 import com.example.ui.theme.*
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
+import kotlinx.coroutines.launch
 
 @Composable
 fun ConnectorsScreen(
@@ -397,13 +404,19 @@ fun SettingsScreen(
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
     val user = Firebase.auth.currentUser
+    val appCheckDiag = remember(context) { getAppCheckDiagnostics(context) }
+    val signingInfo = remember(context) { getAppSigningInfo(context) }
+
+    var isCheckingToken by remember { mutableStateOf(false) }
+    var tokenCheckResult by remember { mutableStateOf<AppCheckTokenCheckResult?>(null) }
+    var copiedHint by remember { mutableStateOf<String?>(null) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        item { SectionHeader("Settings & Security", "Account, privacy, and architecture info") }
+        item { SectionHeader("Settings & Security", "Account, privacy, App Check diagnostics, and architecture info") }
         item {
             WorkforceCard {
                 Text("Signed-in Account", style = MaterialTheme.typography.titleSmall, color = BrandBlueBright)
@@ -424,6 +437,131 @@ fun SettingsScreen(
         }
         item {
             WorkforceCard {
+                Text("Firebase App Check & Signing Diagnostics", style = MaterialTheme.typography.titleSmall, color = BrandBlueBright)
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = buildString {
+                        appendLine("Build Variant: ${appCheckDiag.buildType}")
+                        appendLine("Provider: ${appCheckDiag.providerName}")
+                        appendLine("Initialized: ${if (appCheckDiag.isInitialized) "Yes" else "No"}")
+                        appendLine("Project ID: ${appCheckDiag.projectId}")
+                        appendLine("Package: ${appCheckDiag.packageName}")
+                        appendLine("App ID: ${appCheckDiag.firebaseAppId}")
+                        if (appCheckDiag.isDebugBuild) {
+                            appendLine("Intent Debug Token Supplied: ${if (appCheckDiag.intentDebugTokenPresent) "Yes" else "No"}")
+                            appendLine("Stored Debug Secret Present: ${if (appCheckDiag.storedDebugSecretPresent) "Yes" else "No"}")
+                        }
+                        append("SHA-1: ${signingInfo.sha1}\nSHA-256: ${signingInfo.sha256}")
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextSecondary
+                )
+                if (!appCheckDiag.lastInitError.isNullOrBlank()) {
+                    Spacer(Modifier.height(6.dp))
+                    Text("Init error: ${appCheckDiag.lastInitError}", style = MaterialTheme.typography.bodySmall, color = StatusError)
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedButton(onClick = {
+                        copyToClipboard(context, "AI Workforce SHA-1", signingInfo.sha1)
+                        copiedHint = "SHA-1 copied"
+                    }) {
+                        Text("Copy SHA-1")
+                    }
+                    OutlinedButton(onClick = {
+                        copyToClipboard(context, "AI Workforce SHA-256", signingInfo.sha256)
+                        copiedHint = "SHA-256 copied"
+                    }) {
+                        Text("Copy SHA-256")
+                    }
+                }
+                if (copiedHint != null) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(copiedHint!!, style = MaterialTheme.typography.labelSmall, color = StatusSuccess)
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilledTonalButton(
+                        enabled = !isCheckingToken,
+                        onClick = {
+                            isCheckingToken = true
+                            scope.launch {
+                                tokenCheckResult = probeAppCheckToken(forceRefresh = false)
+                                isCheckingToken = false
+                            }
+                        },
+                        modifier = Modifier.testTag("check_app_check_button")
+                    ) {
+                        Text(if (isCheckingToken) "Checking..." else "Check Token")
+                    }
+                    OutlinedButton(
+                        enabled = !isCheckingToken,
+                        onClick = {
+                            isCheckingToken = true
+                            scope.launch {
+                                tokenCheckResult = probeAppCheckToken(forceRefresh = true)
+                                isCheckingToken = false
+                            }
+                        },
+                        modifier = Modifier.testTag("refresh_app_check_button")
+                    ) {
+                        Text("Force Refresh")
+                    }
+                }
+                if (appCheckDiag.isDebugBuild) {
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(
+                        enabled = !isCheckingToken,
+                        onClick = {
+                            isCheckingToken = true
+                            scope.launch {
+                                val copied = copyLocalDebugSecretToClipboard(context) { label, value ->
+                                    copyToClipboard(context, label, value)
+                                }
+                                copiedHint = if (copied) {
+                                    "Debug token copied! Paste it in Firebase Console -> App Check -> Manage debug tokens."
+                                } else {
+                                    "Could not read local debug token yet. Tap 'Check Token' and try again."
+                                }
+                                isCheckingToken = false
+                            }
+                        },
+                        modifier = Modifier.testTag("copy_debug_token_button")
+                    ) {
+                        Icon(Icons.Outlined.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Copy Device Debug Token (No PC)")
+                    }
+                }
+                tokenCheckResult?.let { res ->
+                    val statusColor = when (res.state) {
+                        AppCheckTokenState.VALID -> StatusSuccess
+                        AppCheckTokenState.EXPIRED -> StatusWarning
+                        AppCheckTokenState.REJECTED, AppCheckTokenState.ERROR -> StatusError
+                        AppCheckTokenState.UNKNOWN -> TextSecondary
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text("Token Status: ${res.state.name}", style = MaterialTheme.typography.labelMedium, color = statusColor)
+                    Text(res.message, style = MaterialTheme.typography.bodySmall, color = TextPrimary)
+                    if (!res.remediation.isNullOrBlank()) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(res.remediation, style = MaterialTheme.typography.bodySmall, color = StatusWarning)
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = if (appCheckDiag.isDebugBuild) {
+                        "Security note: Token values are never displayed or logged. The debug copy button exists only in DEBUG builds and is completely removed from RELEASE APKs."
+                    } else {
+                        "Security note: Token values are never displayed or logged. Release builds use Play Integrity or reCAPTCHA Enterprise only."
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextMuted
+                )
+            }
+        }
+        item {
+            WorkforceCard {
                 Text("Data Export", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
                 Spacer(Modifier.height(6.dp))
                 OutlinedButton(onClick = { sharePlainText(context, "AI Workforce Tasks CSV", onExportTasksCsv()) }) {
@@ -437,7 +575,7 @@ fun SettingsScreen(
             WorkforceCard {
                 Text("Safeguards & Architecture", style = MaterialTheme.typography.titleSmall, color = StatusSuccess)
                 Spacer(Modifier.height(6.dp))
-                Text("• Per-user isolated Cloud Firestore collections\n• Immutable approval terminal state locking (agents cannot self-approve)\n• Firebase AI Logic + App Check (zero hardcoded API keys)\n• HTTPS-only SSRF-guarded external provider proxy testing\n• Zero-permission Android document picker with MIME validation", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                Text("• Per-user isolated Cloud Firestore collections\n• Immutable approval terminal state locking (agents cannot self-approve)\n• Firebase AI Logic + App Check (debug provider excluded from release APKs)\n• Release supports Play Integrity & reCAPTCHA Enterprise (no debug tokens shipped)\n• HTTPS-only SSRF-guarded external provider proxy testing\n• Zero-permission Android document picker with MIME validation", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
             }
         }
     }

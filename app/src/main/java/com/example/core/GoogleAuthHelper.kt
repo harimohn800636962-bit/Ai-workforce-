@@ -222,11 +222,16 @@ fun onGoogleSignInClicked(
             )
         } catch (e: FirebaseAuthException) {
             Log.e(AUTH_TAG, "Firebase Auth error (${e.errorCode}): ${e.message}", e)
-            onAuthError(
-                "Firebase sign-in failed (${e.errorCode}): ${e.localizedMessage ?: "Check Firebase Authentication settings."}",
-                e.errorCode.contains("UNAUTHORIZED", ignoreCase = true) ||
-                    e.errorCode.contains("INVALID", ignoreCase = true)
-            )
+            if (isAppCheckError(e)) {
+                logServiceAppCheckFailure("Firebase Authentication", e)
+                onAuthError(buildAppCheckRemediation("Firebase Authentication", e.message.orEmpty()), true)
+            } else {
+                onAuthError(
+                    "Firebase sign-in failed (${e.errorCode}): ${e.localizedMessage ?: "Check Firebase Authentication settings."}",
+                    e.errorCode.contains("UNAUTHORIZED", ignoreCase = true) ||
+                        e.errorCode.contains("INVALID", ignoreCase = true)
+                )
+            }
         } catch (e: GetCredentialException) {
             Log.e(AUTH_TAG, "Credential Manager error (${e.type}): ${e.message}", e)
             onAuthError(

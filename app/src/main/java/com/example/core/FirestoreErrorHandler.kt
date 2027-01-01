@@ -47,7 +47,14 @@ fun handleFirestoreError(
         put("providerInfo", JSONArray(providerInfoList))
     }
 
+    val appCheckRelated = isAppCheckError(rootError) || isAppCheckError(exception)
+    if (appCheckRelated) {
+        logServiceAppCheckFailure("Cloud Firestore", rootError)
+    }
+
     val errorInfoJson = JSONObject().apply {
+        put("service", "Cloud Firestore")
+        put("appCheckRelated", appCheckRelated)
         put("error", rootError.message ?: rootError.toString())
         put("operationType", operationType.value)
         put("path", path)

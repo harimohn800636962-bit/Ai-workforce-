@@ -1,6 +1,9 @@
 package com.example.ai
 
 import android.util.Log
+import com.example.core.buildAppCheckRemediation
+import com.example.core.isAppCheckError
+import com.example.core.logServiceAppCheckFailure
 import com.example.data.AgentRecord
 import com.example.data.ProviderRecord
 import com.example.data.ProviderType
@@ -214,10 +217,11 @@ class AiProviderEngine {
     }
 
     private fun isTransientFailure(e: Exception): Boolean {
+        if (isAppCheckError(e)) return false
         if (e is RequestTimeoutException || e is QuotaExceededException) return true
         if (e is ServerException) {
             val msg = e.message.orEmpty().lowercase()
-            if ("app check" in msg || NON_TRANSIENT_HTTP_REGEX.containsMatchIn(msg)) return false
+            if (NON_TRANSIENT_HTTP_REGEX.containsMatchIn(msg)) return false
             return TRANSIENT_HTTP_REGEX.containsMatchIn(msg) || TRANSIENT_PHRASES.any { it in msg }
         }
         return false
@@ -236,10 +240,30 @@ class AiProviderEngine {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            if (isAppCheckError(e)) {
+                logServiceAppCheckFailure("Firebase AI Logic", e)
+                throw IllegalStateException(
+                    buildAppCheckRemediation("Firebase AI Logic", e.message.orEmpty()),
+                    e
+                )
+            }
             if (!isTransientFailure(e)) throw e
             Log.w(TAG, "Primary model transient failure; falling back to gemini-3.5-flash-lite", e)
         }
-        return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallback, "gemini-3.5-flash-lite") }
+        return try {
+            withTimeout(FALLBACK_TIMEOUT_MS) { block(fallback, "gemini-3.5-flash-lite") }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (isAppCheckError(e)) {
+                logServiceAppCheckFailure("Firebase AI Logic", e)
+                throw IllegalStateException(
+                    buildAppCheckRemediation("Firebase AI Logic", e.message.orEmpty()),
+                    e
+                )
+            }
+            throw e
+        }
     }
 
     private fun estimateTokens(vararg parts: String): Long =
