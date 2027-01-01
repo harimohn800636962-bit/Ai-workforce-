@@ -1,0 +1,124 @@
+{
+  "project_info": {
+    "project_number": "391565434622",
+    "project_id": "gen-lang-client-0159801317",
+    "storage_bucket": "gen-lang-client-0159801317.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:391565434622:android:9cda0f04449ef25f170faf",
+        "android_client_info": {
+          "package_name": "com.aistudio.aiworkforce.kqxrmv"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "391565434622-0jjdsgsfv8g1rk1ip4sgmjcmla73f9ao.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.aistudio.aiworkforce.kqxrmv",
+            "certificate_hash": "cde4bd8aa2818e478c8989fbc75d7362f572a60d"
+          }
+        },
+        {
+          "client_id": "391565434622-3tdpkbkqii7qg9peg5qfl5pkaea3g3cq.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.aistudio.aiworkforce.kqxrmv",
+            "certificate_hash": "4d17bcbb45b8f7b5d6ab80568cc5c6f819d0834d"
+          }
+        },
+        {
+          "client_id": "391565434622-80v5j5i9trohcmhag0b0e4m3uqa72ql6.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.aistudio.aiworkforce.kqxrmv",
+            "certificate_hash": "3c56d5d0a317eaec0deaa74d999d11e76bd71ef9"
+          }
+        },
+        {
+          "client_id": "391565434622-ikcu3vf17vrgqciaq663qc3o1316ilfc.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.aistudio.aiworkforce.kqxrmv",
+            "certificate_hash": "66e157995f712fad1fe89f6be1a8afb5954ad32a"
+          }
+        },
+        {
+          "client_id": "391565434622-opqe3jr9rafbsqgpqpbqekd5jfj80r8c.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.aistudio.aiworkforce.kqxrmv",
+            "certificate_hash": "5257b5076525389b2b3b8d2aac38cfbec2a3eec8"
+          }
+        },
+        {
+          "client_id": "391565434622-rtjoq66evi01jop6jhf7fbg6tf6cjbh4.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.aistudio.aiworkforce.kqxrmv",
+            "certificate_hash": "eeeca7389599d7b09bbf2f8c43318633a4698fae"
+          }
+        },
+        {
+          "client_id": "391565434622-4u6rjcvjm8ahftoqe9jf0kmvnl3uh395.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyB3zVGzoD_TtIogil29u6kzZeco5r524Po"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "391565434622-4u6rjcvjm8ahftoqe9jf0kmvnl3uh395.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:391565434622:android:4707f4f083d670df170faf",
+        "android_client_info": {
+          "package_name": "com.aistudio.jarvishub.xrkmpq"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "391565434622-m4gd9t06ugcc2crn3rpnqfrgr4iqd7vk.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.aistudio.jarvishub.xrkmpq",
+            "certificate_hash": "d3bff4676315438db72349d8cb551f878e86d0df"
+          }
+        },
+        {
+          "client_id": "391565434622-4u6rjcvjm8ahftoqe9jf0kmvnl3uh395.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyB3zVGzoD_TtIogil29u6kzZeco5r524Po"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "391565434622-4u6rjcvjm8ahftoqe9jf0kmvnl3uh395.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
