@@ -5,15 +5,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -23,7 +15,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Send
@@ -34,14 +25,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -52,33 +36,32 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.AssistantIntent
 import com.example.core.SecureTokenVault
 import com.example.core.VoiceCallUpdateHelper
-import com.example.core.VoiceCommandEngine
+import com.example.core.VoiceCoreState
+import com.example.core.VoiceLiveSessionController
 import com.example.core.WorkforceBackgroundScheduler
 import com.example.core.WorkforceNotifier
 import com.example.core.routeAssistantCommand
+import com.example.data.MemoryCategory
+import com.example.data.MemoryRecord
+import com.example.data.WorkflowRecord
 import com.example.ui.AiHeadUiState
 import com.example.ui.WorkforceDestination
 import com.example.ui.theme.*
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
-enum class AiHeadVisualState {
-    IDLE,
-    LISTENING,
-    THINKING,
-    RUNNING,
-    ERROR
-}
-
-private enum class AiHeadDialogMode {
+private enum class OverlordDialogMode {
     NONE,
     AUTO_PLAN,
     AUTO_AGENT,
     AUTO_TEAM,
     MEETING,
+    WORKFLOW_PICKER,
+    SAVE_MEMORY,
     VOICE_CALL,
     BACKGROUND_HUB
 }
@@ -88,9 +71,13 @@ private enum class AiHeadDialogMode {
 fun AiHeadOverlay(
     aiHeadState: AiHeadUiState,
     activeAgentsCount: Int,
+    teamsCount: Int,
     queuedTasksCount: Int,
     runningTasksCount: Int,
+    failedTasksCount: Int,
     pendingApprovalsCount: Int,
+    workflows: List<WorkflowRecord>,
+    memoriesCount: Int,
     connectedAppsCount: Int,
     isQueueExecuting: Boolean,
     briefingSummary: String,
@@ -101,6 +88,8 @@ fun AiHeadOverlay(
     onRunMeeting: (String, (String) -> Unit) -> Unit,
     onPlanAndQueueObjective: (String) -> Unit,
     onRunQueuedTasks: () -> Unit,
+    onRunWorkflow: (WorkflowRecord) -> Unit,
+    onSaveMemory: (MemoryRecord) -> Unit,
     onNavigate: (WorkforceDestination) -> Unit,
     onOpenConnectHub: (String) -> Unit,
     onOpenEmailDraft: (String) -> Unit,
@@ -109,19 +98,20 @@ fun AiHeadOverlay(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val voiceEngine = remember(context) { VoiceCommandEngine(context) }
+    val voiceController = remember(context) { VoiceLiveSessionController(context) }
+    val voiceState by voiceController.state.collectAsStateWithLifecycle()
     val tokenVault = remember(context) { SecureTokenVault(context) }
 
-    DisposableEffect(voiceEngine) {
-        onDispose { voiceEngine.release() }
+    DisposableEffect(voiceController) {
+        onDispose { voiceController.release() }
     }
 
     var sheetOpen by remember { mutableStateOf(false) }
-    var isListening by remember { mutableStateOf(false) }
     var ttsEnabled by remember { mutableStateOf(true) }
     var inputText by remember { mutableStateOf("") }
-    var dialogMode by remember { mutableStateOf(AiHeadDialogMode.NONE) }
+    var dialogMode by remember { mutableStateOf(OverlordDialogMode.NONE) }
     var dialogInput by remember { mutableStateOf("") }
+    var memoryTitle by remember { mutableStateOf("") }
 
     var periodicEnabled by remember { mutableStateOf(false) }
     var bgWorkSummary by remember { mutableStateOf("Tap Refresh to check WorkManager status.") }
@@ -132,23 +122,127 @@ fun AiHeadOverlay(
     var callWebhookConfirm by remember { mutableStateOf(false) }
     var isTriggeringCall by remember { mutableStateOf(false) }
 
-    val visualState = when {
-        isListening -> AiHeadVisualState.LISTENING
-        aiHeadState.lastError.isNotBlank() && !aiHeadState.isThinking -> AiHeadVisualState.ERROR
-        aiHeadState.isThinking || aiHeadState.isMeetingRunning || aiHeadState.isAutomating -> AiHeadVisualState.THINKING
-        isQueueExecuting || runningTasksCount > 0 -> AiHeadVisualState.RUNNING
-        else -> AiHeadVisualState.IDLE
+    val totalAlerts = pendingApprovalsCount + failedTasksCount
+
+    // Live interactive expression state for the Iron Man-inspired AI OVERLORD character
+    val expression = when {
+        voiceState.coreState == VoiceCoreState.INTERRUPTED -> OverlordExpression.INTERRUPTED
+        voiceState.coreState == VoiceCoreState.LISTENING -> OverlordExpression.LISTENING
+        voiceState.coreState == VoiceCoreState.SPEAKING -> OverlordExpression.SPEAKING
+        aiHeadState.isThinking || aiHeadState.isMeetingRunning || aiHeadState.isAutomating -> OverlordExpression.THINKING
+        isQueueExecuting || runningTasksCount > 0 -> OverlordExpression.EXECUTING
+        totalAlerts > 0 -> OverlordExpression.ALERT
+        else -> OverlordExpression.IDLE
     }
 
     fun speakIfEnabled(text: String) {
-        if (ttsEnabled && text.isNotBlank()) {
-            voiceEngine.speak(text)
-        }
+        voiceController.speakReply(text, ttsEnabled = ttsEnabled)
     }
 
+    // Complete operational Hindi / Hinglish / English command router across all modules
     fun handleCommand(raw: String) {
         val clean = raw.trim()
         if (clean.isBlank()) return
+        val lower = clean.lowercase()
+
+        // Direct AI OVERLORD autonomous & module commands
+        when {
+            lower == "stop" || lower == "ruko" || lower == "chup" || "interrupt" in lower -> {
+                voiceController.interruptOrBargeIn()
+                return
+            }
+            "create agent" in lower || "new agent" in lower || "agent banao" in lower -> {
+                dialogInput = clean
+                dialogMode = OverlordDialogMode.AUTO_AGENT
+                speakIfEnabled("Opening Agent Factory. Describe the agent to create and test.")
+                return
+            }
+            "create team" in lower || "form team" in lower || "team banao" in lower -> {
+                dialogInput = clean
+                dialogMode = OverlordDialogMode.AUTO_TEAM
+                speakIfEnabled("Opening Team Delegation.")
+                return
+            }
+            "meeting" in lower || "coordinate" in lower -> {
+                dialogInput = clean
+                dialogMode = OverlordDialogMode.MEETING
+                speakIfEnabled("Starting AI Overlord coordination meeting.")
+                return
+            }
+            "execute workflow" in lower || "run workflow" in lower || "workflow chalao" in lower -> {
+                dialogMode = OverlordDialogMode.WORKFLOW_PICKER
+                speakIfEnabled("Choose a workflow to execute.")
+                return
+            }
+            "save memory" in lower || "remember this" in lower || "yaad rakho" in lower -> {
+                memoryTitle = clean.take(40)
+                dialogInput = clean
+                dialogMode = OverlordDialogMode.SAVE_MEMORY
+                speakIfEnabled("Saving note to Shared Memory.")
+                return
+            }
+            "run queue" in lower || "execute queue" in lower || "tasks chalao" in lower -> {
+                onRunQueuedTasks()
+                speakIfEnabled("Executing queued tasks.")
+                return
+            }
+            "monitor" in lower || "alerts" in lower || "status" in lower && "open" in lower -> {
+                sheetOpen = false
+                onNavigate(WorkforceDestination.MONITOR)
+                speakIfEnabled("Opening Execution Monitor.")
+                return
+            }
+            "open reports" in lower || "show reports" in lower || "reports kholo" in lower -> {
+                sheetOpen = false
+                onNavigate(WorkforceDestination.REPORTS)
+                speakIfEnabled("Opening Reports.")
+                return
+            }
+            "open memory" in lower || "shared memory" in lower -> {
+                sheetOpen = false
+                onNavigate(WorkforceDestination.SHARED_MEMORY)
+                speakIfEnabled("Opening Shared Memory.")
+                return
+            }
+            "open tasks" in lower || "task manager" in lower -> {
+                sheetOpen = false
+                onNavigate(WorkforceDestination.TASK_MANAGER)
+                speakIfEnabled("Opening Task Manager.")
+                return
+            }
+            "open teams" in lower || "agent teams" in lower -> {
+                sheetOpen = false
+                onNavigate(WorkforceDestination.AGENT_TEAMS)
+                speakIfEnabled("Opening Agent Teams.")
+                return
+            }
+            "open agents" in lower || "agent registry" in lower -> {
+                sheetOpen = false
+                onNavigate(WorkforceDestination.AGENT_REGISTRY)
+                speakIfEnabled("Opening Agent Registry.")
+                return
+            }
+            "open dashboard" in lower || "dashboard kholo" in lower -> {
+                sheetOpen = false
+                onNavigate(WorkforceDestination.DASHBOARD)
+                speakIfEnabled("Returning to Dashboard.")
+                return
+            }
+            "open providers" in lower || "ai providers" in lower -> {
+                sheetOpen = false
+                onNavigate(WorkforceDestination.PROVIDERS)
+                speakIfEnabled("Opening AI Providers.")
+                return
+            }
+            "open comms" in lower || "communication" in lower -> {
+                sheetOpen = false
+                onNavigate(WorkforceDestination.COMMUNICATION)
+                speakIfEnabled("Opening Communication Centre.")
+                return
+            }
+        }
+
+        // Existing assistant intents (Connect Hub, Token Manager, Email/Calendar drafts, APK help, etc.)
         when (val intent = routeAssistantCommand(clean)) {
             is AssistantIntent.OpenConnectHub -> {
                 sheetOpen = false
@@ -163,7 +257,7 @@ fun AiHeadOverlay(
             AssistantIntent.OpenSettings -> {
                 sheetOpen = false
                 onNavigate(WorkforceDestination.SETTINGS)
-                speakIfEnabled("Opening Settings and Firebase diagnostics.")
+                speakIfEnabled("Opening Settings.")
             }
             AssistantIntent.OpenWorkflows -> {
                 sheetOpen = false
@@ -197,6 +291,7 @@ fun AiHeadOverlay(
                 speakIfEnabled(intent.message)
             }
             is AssistantIntent.SendToManagerAi -> {
+                voiceController.setThinking(clean)
                 onSendMessage(clean) { reply ->
                     speakIfEnabled(reply)
                 }
@@ -204,21 +299,20 @@ fun AiHeadOverlay(
         }
     }
 
-    fun startVoiceCapture() {
-        voiceEngine.startListening(
-            onResult = { heard ->
+    fun startVoiceWithBargeIn() {
+        voiceController.startListening(
+            onHeard = { heard ->
                 inputText = heard
                 handleCommand(heard)
             },
-            onError = { err -> onNotify(err) },
-            onListeningChange = { listening -> isListening = listening }
+            onError = { err -> onNotify(err) }
         )
     }
 
     val micLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
-        if (granted) startVoiceCapture() else onNotify("Microphone permission denied.")
+        if (granted) startVoiceWithBargeIn() else onNotify("Microphone permission is required.")
     }
 
     val notifLauncher = rememberLauncherForActivityResult(
@@ -231,23 +325,24 @@ fun AiHeadOverlay(
     fun requestMicAndListen() {
         val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
             PackageManager.PERMISSION_GRANTED
-        if (granted) startVoiceCapture() else micLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        if (granted) startVoiceWithBargeIn() else micLauncher.launch(Manifest.permission.RECORD_AUDIO)
     }
 
     LaunchedEffect(dialogMode) {
-        if (dialogMode == AiHeadDialogMode.BACKGROUND_HUB) {
+        if (dialogMode == OverlordDialogMode.BACKGROUND_HUB) {
             bgWorkSummary = WorkforceBackgroundScheduler.getWorkSummary(context)
         }
     }
 
-    // Floating draggable AI HEAD Orb overlay (in-app, zero SYSTEM_ALERT_WINDOW needed)
+    // Floating draggable Iron Man-inspired AI OVERLORD character over the existing dashboard
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val density = LocalDensity.current
-        val orbSizeDp = 64.dp
-        val marginPx = with(density) { 14.dp.toPx() }
-        val bottomSafePx = with(density) { 92.dp.toPx() }
-        val maxXPx = (constraints.maxWidth - with(density) { orbSizeDp.toPx() } - marginPx).coerceAtLeast(marginPx)
-        val maxYPx = (constraints.maxHeight - with(density) { orbSizeDp.toPx() } - bottomSafePx).coerceAtLeast(marginPx)
+        val charWidthPx = with(density) { 74.dp.toPx() }
+        val charHeightPx = with(density) { 82.dp.toPx() }
+        val marginPx = with(density) { 10.dp.toPx() }
+        val bottomSafePx = with(density) { 94.dp.toPx() }
+        val maxXPx = (constraints.maxWidth - charWidthPx - marginPx).coerceAtLeast(marginPx)
+        val maxYPx = (constraints.maxHeight - charHeightPx - bottomSafePx).coerceAtLeast(marginPx)
 
         var offsetX by remember(constraints.maxWidth) { mutableFloatStateOf(maxXPx) }
         var offsetY by remember(constraints.maxHeight) { mutableFloatStateOf(maxYPx) }
@@ -268,11 +363,11 @@ fun AiHeadOverlay(
                     }
                 }
         ) {
-            AiHeadOrbButton(
-                visualState = visualState,
-                badgeCount = pendingApprovalsCount,
+            AiOverlordCharacterButton(
+                expression = expression,
+                alertCount = totalAlerts,
                 onClick = { sheetOpen = true },
-                modifier = Modifier.testTag("ai_head_floating_orb")
+                modifier = Modifier.testTag("ai_overlord_floating_character")
             )
         }
     }
@@ -281,7 +376,7 @@ fun AiHeadOverlay(
         val listState = rememberLazyListState()
         LaunchedEffect(aiHeadState.messages.size, aiHeadState.streamingReply.length) {
             if (aiHeadState.messages.isNotEmpty() || aiHeadState.streamingReply.isNotEmpty()) {
-                val target = (aiHeadState.messages.size + if (aiHeadState.streamingReply.isNotEmpty()) 1 else 0)
+                val target = aiHeadState.messages.size + if (aiHeadState.streamingReply.isNotEmpty()) 1 else 0
                 if (target > 0) listState.animateScrollToItem(target - 1)
             }
         }
@@ -294,39 +389,48 @@ fun AiHeadOverlay(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .fillMaxHeight(0.86f)
+                    .fillMaxHeight(0.84f)
                     .padding(horizontal = 16.dp)
             ) {
-                // Header
+                // Dedicated Compact AI OVERLORD Header
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    AiHeadMiniOrb(visualState = visualState, sizeDp = 42.dp)
+                    AiOverlordCharacterArt(expression = expression, sizeDp = 48.dp, showAura = true)
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            "AI HEAD",
+                            "AI OVERLORD",
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                             color = TextPrimary
                         )
                         Text(
-                            if (isListening) "Listening..." else aiHeadState.activeStatus,
+                            "${expression.label} • ${aiHeadState.activeStatus}",
                             style = MaterialTheme.typography.bodySmall,
-                            color = when (visualState) {
-                                AiHeadVisualState.LISTENING -> StatusCyan
-                                AiHeadVisualState.ERROR -> StatusError
-                                AiHeadVisualState.THINKING -> BrandViolet
-                                AiHeadVisualState.RUNNING -> StatusSuccess
-                                AiHeadVisualState.IDLE -> TextSecondary
+                            color = when (expression) {
+                                OverlordExpression.ALERT -> StatusError
+                                OverlordExpression.EXECUTING -> StatusSuccess
+                                OverlordExpression.THINKING -> StatusWarning
+                                OverlordExpression.LISTENING, OverlordExpression.SPEAKING -> StatusCyan
+                                OverlordExpression.INTERRUPTED -> StatusWarning
+                                OverlordExpression.IDLE -> TextSecondary
                             },
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
+                    if (voiceState.coreState == VoiceCoreState.SPEAKING) {
+                        IconButton(onClick = { voiceController.interruptOrBargeIn() }) {
+                            Icon(Icons.Outlined.PanTool, contentDescription = "Interrupt AI Overlord", tint = StatusWarning)
+                        }
+                    }
                     IconButton(
-                        onClick = { ttsEnabled = !ttsEnabled },
-                        modifier = Modifier.testTag("ai_head_tts_toggle")
+                        onClick = {
+                            ttsEnabled = !ttsEnabled
+                            if (!ttsEnabled) voiceController.interruptOrBargeIn()
+                        },
+                        modifier = Modifier.testTag("overlord_tts_toggle")
                     ) {
                         Icon(
                             if (ttsEnabled) Icons.AutoMirrored.Outlined.VolumeUp else Icons.AutoMirrored.Outlined.VolumeOff,
@@ -336,15 +440,53 @@ fun AiHeadOverlay(
                     }
                     IconButton(
                         onClick = onClearChat,
-                        modifier = Modifier.testTag("ai_head_clear_chat")
+                        modifier = Modifier.testTag("overlord_clear_chat")
                     ) {
-                        Icon(Icons.Outlined.DeleteSweep, contentDescription = "Clear AI HEAD conversation", tint = TextSecondary)
+                        Icon(Icons.Outlined.DeleteSweep, contentDescription = "Clear chat", tint = TextSecondary)
                     }
                 }
 
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(8.dp))
 
-                // Live Telemetry Strip
+                // Proactive Alert Strip when approvals or failures exist
+                if (totalAlerts > 0) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = StatusWarningContainer.copy(alpha = 0.7f),
+                        border = BorderStroke(1.dp, StatusWarning.copy(alpha = 0.35f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                sheetOpen = false
+                                onNavigate(
+                                    if (pendingApprovalsCount > 0) WorkforceDestination.APPROVALS
+                                    else WorkforceDestination.MONITOR
+                                )
+                            }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Outlined.NotificationsActive, contentDescription = null, tint = StatusWarning, modifier = Modifier.size(18.dp))
+                            Text(
+                                buildString {
+                                    if (pendingApprovalsCount > 0) append("$pendingApprovalsCount approval(s) waiting")
+                                    if (pendingApprovalsCount > 0 && failedTasksCount > 0) append(" • ")
+                                    if (failedTasksCount > 0) append("$failedTasksCount failed task(s)")
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                color = TextPrimary,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text("Review", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = BrandBlueBright)
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                }
+
+                // Live Full-OS Telemetry Strip
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = BgVoid,
@@ -354,70 +496,75 @@ fun AiHeadOverlay(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        MiniMetric("Agents", "$activeAgentsCount", BrandBlueBright)
-                        MiniMetric("Queue", "$queuedTasksCount", StatusCyan)
-                        MiniMetric("Run", "$runningTasksCount", StatusSuccess)
-                        MiniMetric("Approvals", "$pendingApprovalsCount", if (pendingApprovalsCount > 0) StatusWarning else TextSecondary)
-                        MiniMetric("Apps", "$connectedAppsCount", BrandVioletBright)
+                        OverlordMetric("Agents", "$activeAgentsCount", BrandBlueBright)
+                        OverlordMetric("Teams", "$teamsCount", BrandVioletBright)
+                        OverlordMetric("Tasks", "${queuedTasksCount + runningTasksCount}", StatusCyan)
+                        OverlordMetric("Flows", "${workflows.size}", StatusSuccess)
+                        OverlordMetric("Mem", "$memoriesCount", TextPrimary)
+                        OverlordMetric("Apps", "$connectedAppsCount", BrandBlue)
                     }
                 }
 
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(8.dp))
 
-                // Central Command Action Strip covering all capabilities
+                // Operational Control Strip across all existing modules
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    HeadActionPill("Auto Plan", Icons.Outlined.AutoAwesome, BrandBlue) {
+                    OverlordActionPill("Create Agent", Icons.Outlined.SmartToy, BrandViolet) {
                         dialogInput = ""
-                        dialogMode = AiHeadDialogMode.AUTO_PLAN
+                        dialogMode = OverlordDialogMode.AUTO_AGENT
                     }
-                    HeadActionPill("Auto Agent", Icons.Outlined.SmartToy, BrandViolet) {
+                    OverlordActionPill("Assign / Plan", Icons.Outlined.AutoAwesome, BrandBlue) {
                         dialogInput = ""
-                        dialogMode = AiHeadDialogMode.AUTO_AGENT
+                        dialogMode = OverlordDialogMode.AUTO_PLAN
                     }
-                    HeadActionPill("Auto Team", Icons.Outlined.Groups, BrandBlue) {
-                        dialogInput = ""
-                        dialogMode = AiHeadDialogMode.AUTO_TEAM
-                    }
-                    HeadActionPill("Meeting", Icons.Outlined.Forum, StatusCyan) {
-                        dialogInput = ""
-                        dialogMode = AiHeadDialogMode.MEETING
-                    }
-                    HeadActionPill("Run Queue", Icons.Outlined.PlayArrow, StatusSuccess) {
+                    OverlordActionPill("Run Queue", Icons.Outlined.PlayArrow, StatusSuccess) {
                         onRunQueuedTasks()
                     }
-                    HeadActionPill("Connect Apps", Icons.Outlined.AddLink, BrandBlue) {
+                    OverlordActionPill("Form Team", Icons.Outlined.Groups, BrandBlue) {
+                        dialogInput = ""
+                        dialogMode = OverlordDialogMode.AUTO_TEAM
+                    }
+                    OverlordActionPill("Meeting", Icons.Outlined.Forum, StatusCyan) {
+                        dialogInput = ""
+                        dialogMode = OverlordDialogMode.MEETING
+                    }
+                    OverlordActionPill("Workflow", Icons.Outlined.AccountTree, StatusSuccess) {
+                        dialogMode = OverlordDialogMode.WORKFLOW_PICKER
+                    }
+                    OverlordActionPill("Memory", Icons.Outlined.Psychology, BrandViolet) {
+                        memoryTitle = ""
+                        dialogInput = ""
+                        dialogMode = OverlordDialogMode.SAVE_MEMORY
+                    }
+                    OverlordActionPill("Monitor", Icons.Outlined.Sync, StatusCyan) {
+                        dialogMode = OverlordDialogMode.BACKGROUND_HUB
+                    }
+                    OverlordActionPill("Connect", Icons.Outlined.AddLink, BrandBlue) {
                         sheetOpen = false
                         onOpenConnectHub("")
                     }
-                    HeadActionPill("Tokens", Icons.Outlined.Key, BrandViolet) {
-                        sheetOpen = false
-                        onNavigate(WorkforceDestination.TOKEN_MANAGER)
-                    }
-                    HeadActionPill("Background", Icons.Outlined.Sync, StatusCyan) {
-                        dialogMode = AiHeadDialogMode.BACKGROUND_HUB
-                    }
-                    HeadActionPill("Call Update", Icons.Outlined.Phone, StatusSuccess) {
+                    OverlordActionPill("Call Brief", Icons.Outlined.Phone, StatusSuccess) {
                         callNumber = tokenVault.getToken("voice_call_number").orEmpty()
                         callWebhookConfirm = false
-                        dialogMode = AiHeadDialogMode.VOICE_CALL
+                        dialogMode = OverlordDialogMode.VOICE_CALL
                     }
                 }
 
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(8.dp))
 
                 if (aiHeadState.lastError.isNotBlank()) {
                     ErrorBanner(aiHeadState.lastError, Modifier.padding(bottom = 8.dp))
                 }
 
-                // Multi-turn Chat Stream
+                // Multi-turn Gemini Live-style Conversation Feed
                 LazyColumn(
                     state = listState,
                     modifier = Modifier
@@ -429,8 +576,8 @@ fun AiHeadOverlay(
                     if (aiHeadState.messages.isEmpty() && aiHeadState.streamingReply.isBlank()) {
                         item {
                             Surface(
-                                shape = RoundedCornerShape(16.dp),
-                                color = BrandBlueDim.copy(alpha = 0.45f),
+                                shape = RoundedCornerShape(14.dp),
+                                color = BrandBlueDim.copy(alpha = 0.42f),
                                 border = BorderStroke(1.dp, BorderGlow),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
@@ -439,21 +586,20 @@ fun AiHeadOverlay(
                                     verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     Text(
-                                        "Central Command Ready",
+                                        "Autonomous Controller Ready",
                                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                                         color = BrandBlueBright
                                     )
                                     Text(
-                                        "Speak or type in English, Hindi, or Hinglish to control agents, teams, apps, meetings, background checks, and secure tokens.",
+                                        "Speak or type in Hindi, Hinglish, or English. Tap the mic anytime to interrupt and issue a new command.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = TextSecondary
                                     )
-                                    Spacer(Modifier.height(4.dp))
                                     listOf(
-                                        "Summarize my workspace status",
-                                        "Connect Gmail",
-                                        "Draft an email update",
-                                        "Open Token Manager"
+                                        "Mere agents aur tasks ka status batao",
+                                        "Create agent for social media strategy",
+                                        "Run workflow",
+                                        "Connect Gmail"
                                     ).forEach { prompt ->
                                         Surface(
                                             shape = RoundedCornerShape(10.dp),
@@ -467,7 +613,7 @@ fun AiHeadOverlay(
                                                 "“$prompt”",
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = BrandBlueBright,
-                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
                                             )
                                         }
                                     }
@@ -502,8 +648,8 @@ fun AiHeadOverlay(
                         item {
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
-                                color = BrandVioletDim.copy(alpha = 0.6f),
-                                border = BorderStroke(1.dp, BrandViolet.copy(alpha = 0.35f)),
+                                color = BrandVioletDim.copy(alpha = 0.55f),
+                                border = BorderStroke(1.dp, BrandViolet.copy(alpha = 0.3f)),
                                 modifier = Modifier.widthIn(max = 310.dp)
                             ) {
                                 Text(
@@ -517,7 +663,6 @@ fun AiHeadOverlay(
                     }
                 }
 
-                // Bottom Input Bar
                 if (aiHeadState.isThinking || aiHeadState.isAutomating || aiHeadState.isMeetingRunning) {
                     LinearProgressIndicator(
                         modifier = Modifier
@@ -528,6 +673,7 @@ fun AiHeadOverlay(
                     )
                 }
 
+                // Voice (with barge-in) & Text Input Dock
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -538,11 +684,11 @@ fun AiHeadOverlay(
                     OutlinedTextField(
                         value = inputText,
                         onValueChange = { inputText = it },
-                        placeholder = { Text("Ask AI HEAD (EN / HI / Hinglish)...") },
+                        placeholder = { Text("Command AI OVERLORD (HI / EN)…") },
                         singleLine = true,
                         modifier = Modifier
                             .weight(1f)
-                            .testTag("ai_head_input"),
+                            .testTag("overlord_input"),
                         shape = RoundedCornerShape(24.dp),
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedBorderColor = BrandBlue,
@@ -553,19 +699,34 @@ fun AiHeadOverlay(
                     )
                     FilledIconButton(
                         onClick = {
-                            if (isListening) voiceEngine.stopListening() else requestMicAndListen()
+                            if (voiceState.coreState == VoiceCoreState.LISTENING || voiceState.coreState == VoiceCoreState.SPEAKING) {
+                                voiceController.interruptOrBargeIn()
+                            } else {
+                                requestMicAndListen()
+                            }
                         },
                         colors = IconButtonDefaults.filledIconButtonColors(
-                            containerColor = if (isListening) StatusCyan else SurfaceElevated,
-                            contentColor = if (isListening) Color.White else BrandBlue
+                            containerColor = when (voiceState.coreState) {
+                                VoiceCoreState.LISTENING -> StatusCyan
+                                VoiceCoreState.SPEAKING -> StatusWarning
+                                else -> SurfaceElevated
+                            },
+                            contentColor = if (voiceState.coreState == VoiceCoreState.LISTENING || voiceState.coreState == VoiceCoreState.SPEAKING) {
+                                Color.White
+                            } else {
+                                BrandBlue
+                            }
                         ),
                         modifier = Modifier
                             .size(48.dp)
-                            .testTag("ai_head_mic_button")
+                            .testTag("overlord_mic_button")
                     ) {
                         Icon(
-                            if (isListening) Icons.Outlined.Stop else Icons.Outlined.Mic,
-                            contentDescription = "Voice command"
+                            when (voiceState.coreState) {
+                                VoiceCoreState.LISTENING, VoiceCoreState.SPEAKING -> Icons.Outlined.Stop
+                                else -> Icons.Outlined.Mic
+                            },
+                            contentDescription = "Voice command / interrupt"
                         )
                     }
                     FilledIconButton(
@@ -581,75 +742,65 @@ fun AiHeadOverlay(
                         ),
                         modifier = Modifier
                             .size(48.dp)
-                            .testTag("ai_head_send_button")
+                            .testTag("overlord_send_button")
                     ) {
-                        Icon(Icons.AutoMirrored.Outlined.Send, contentDescription = "Send to AI HEAD")
+                        Icon(Icons.AutoMirrored.Outlined.Send, contentDescription = "Send command")
                     }
                 }
             }
         }
     }
 
-    // Specialized Dialogs inside AI HEAD
+    // Operational Action Dialogs
     when (dialogMode) {
-        AiHeadDialogMode.NONE -> Unit
-        AiHeadDialogMode.AUTO_PLAN -> {
+        OverlordDialogMode.NONE -> Unit
+        OverlordDialogMode.AUTO_PLAN -> {
             AlertDialog(
-                onDismissRequest = { dialogMode = AiHeadDialogMode.NONE },
+                onDismissRequest = { dialogMode = OverlordDialogMode.NONE },
                 containerColor = SurfaceObsidian,
-                title = { Text("Autonomous Plan & Queue") },
+                title = { Text("Assign & Plan Tasks") },
                 text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            "Manager AI (Gemini) decomposes your goal into subtasks, flags risky actions for human approval, and queues safe tasks for autonomous execution.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondary
-                        )
-                        OutlinedTextField(
-                            value = dialogInput,
-                            onValueChange = { dialogInput = it },
-                            label = { Text("Enter goal or objective") },
-                            placeholder = { Text("e.g., Audit my onboarding flow and draft updates") },
-                            minLines = 2,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
+                    OutlinedTextField(
+                        value = dialogInput,
+                        onValueChange = { dialogInput = it },
+                        label = { Text("Goal or objective") },
+                        placeholder = { Text("e.g., Plan launch checklist & assign agents") },
+                        minLines = 2,
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 },
                 confirmButton = {
                     Button(
+                        enabled = dialogInput.isNotBlank(),
                         onClick = {
                             val obj = dialogInput
-                            dialogMode = AiHeadDialogMode.NONE
+                            dialogMode = OverlordDialogMode.NONE
                             sheetOpen = false
                             onPlanAndQueueObjective(obj)
                             onNavigate(WorkforceDestination.MANAGER)
-                            speakIfEnabled("Autonomous plan started in Manager AI.")
-                        },
-                        enabled = dialogInput.isNotBlank()
-                    ) { Text("Plan & Open") }
+                            speakIfEnabled("Autonomous plan queued in Manager AI.")
+                        }
+                    ) { Text("Plan & Assign") }
                 },
-                dismissButton = {
-                    TextButton(onClick = { dialogMode = AiHeadDialogMode.NONE }) { Text("Cancel") }
-                }
+                dismissButton = { TextButton(onClick = { dialogMode = OverlordDialogMode.NONE }) { Text("Cancel") } }
             )
         }
-        AiHeadDialogMode.AUTO_AGENT -> {
+        OverlordDialogMode.AUTO_AGENT -> {
             AlertDialog(
-                onDismissRequest = { dialogMode = AiHeadDialogMode.NONE },
+                onDismissRequest = { dialogMode = OverlordDialogMode.NONE },
                 containerColor = SurfaceObsidian,
                 title = { Text("Auto-Create, Test & Register Agent") },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
-                            "Gemini will design the specialist agent, run a live smoke test, and register it into Firestore only if the test passes.",
+                            "Designs the agent with Gemini, runs a live smoke test, and registers it only if the test passes.",
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary
                         )
                         OutlinedTextField(
                             value = dialogInput,
                             onValueChange = { dialogInput = it },
-                            label = { Text("Describe the agent role") },
-                            placeholder = { Text("e.g., GST & Invoice Reviewer for India SMEs") },
+                            label = { Text("Agent role") },
                             minLines = 2,
                             modifier = Modifier.fillMaxWidth()
                         )
@@ -657,73 +808,134 @@ fun AiHeadOverlay(
                 },
                 confirmButton = {
                     Button(
+                        enabled = dialogInput.isNotBlank(),
                         onClick = {
                             val desc = dialogInput
-                            dialogMode = AiHeadDialogMode.NONE
+                            dialogMode = OverlordDialogMode.NONE
                             onAutoCreateAgent(desc) { reply -> speakIfEnabled(reply.take(200)) }
-                        },
-                        enabled = dialogInput.isNotBlank()
+                        }
                     ) { Text("Create & Test") }
                 },
-                dismissButton = {
-                    TextButton(onClick = { dialogMode = AiHeadDialogMode.NONE }) { Text("Cancel") }
-                }
+                dismissButton = { TextButton(onClick = { dialogMode = OverlordDialogMode.NONE }) { Text("Cancel") } }
             )
         }
-        AiHeadDialogMode.AUTO_TEAM -> {
+        OverlordDialogMode.AUTO_TEAM -> {
             AlertDialog(
-                onDismissRequest = { dialogMode = AiHeadDialogMode.NONE },
+                onDismissRequest = { dialogMode = OverlordDialogMode.NONE },
                 containerColor = SurfaceObsidian,
-                title = { Text("Auto-Create Team & Delegate") },
+                title = { Text("Coordinate Team & Delegate") },
                 text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            "Gemini assembles a mission team from your enabled agents, saves it to Agent Teams, and delegates tasks (flagging risky actions for approval).",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondary
-                        )
-                        OutlinedTextField(
-                            value = dialogInput,
-                            onValueChange = { dialogInput = it },
-                            label = { Text("Mission objective") },
-                            placeholder = { Text("e.g., Launch marketing plan for AI Workforce") },
-                            minLines = 2,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
+                    OutlinedTextField(
+                        value = dialogInput,
+                        onValueChange = { dialogInput = it },
+                        label = { Text("Mission objective") },
+                        minLines = 2,
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 },
                 confirmButton = {
                     Button(
+                        enabled = dialogInput.isNotBlank(),
                         onClick = {
                             val obj = dialogInput
-                            dialogMode = AiHeadDialogMode.NONE
+                            dialogMode = OverlordDialogMode.NONE
                             onAutoCreateTeam(obj) { reply -> speakIfEnabled(reply.take(200)) }
-                        },
-                        enabled = dialogInput.isNotBlank()
+                        }
                     ) { Text("Form Team") }
                 },
-                dismissButton = {
-                    TextButton(onClick = { dialogMode = AiHeadDialogMode.NONE }) { Text("Cancel") }
-                }
+                dismissButton = { TextButton(onClick = { dialogMode = OverlordDialogMode.NONE }) { Text("Cancel") } }
             )
         }
-        AiHeadDialogMode.MEETING -> {
+        OverlordDialogMode.MEETING -> {
             AlertDialog(
-                onDismissRequest = { dialogMode = AiHeadDialogMode.NONE },
+                onDismissRequest = { dialogMode = OverlordDialogMode.NONE },
                 containerColor = SurfaceObsidian,
-                title = { Text("Run Coordination Meeting") },
+                title = { Text("Agent Coordination Meeting") },
+                text = {
+                    OutlinedTextField(
+                        value = dialogInput,
+                        onValueChange = { dialogInput = it },
+                        label = { Text("Meeting agenda (optional)") },
+                        minLines = 2,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                },
+                confirmButton = {
+                    Button(onClick = {
+                        val topic = dialogInput
+                        dialogMode = OverlordDialogMode.NONE
+                        onRunMeeting(topic) { _ -> speakIfEnabled("Meeting report saved.") }
+                    }) { Text("Start") }
+                },
+                dismissButton = { TextButton(onClick = { dialogMode = OverlordDialogMode.NONE }) { Text("Cancel") } }
+            )
+        }
+        OverlordDialogMode.WORKFLOW_PICKER -> {
+            AlertDialog(
+                onDismissRequest = { dialogMode = OverlordDialogMode.NONE },
+                containerColor = SurfaceObsidian,
+                title = { Text("Execute Workflow") },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            "Gemini chairs a structured coordination meeting across active agents and saves minutes to Communication Centre and Reports.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondary
+                        if (workflows.isEmpty()) {
+                            Text("No workflows saved yet. Open Workflows to create one.", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                        } else {
+                            workflows.take(8).forEach { wf ->
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = BgVoid,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            dialogMode = OverlordDialogMode.NONE
+                                            onRunWorkflow(wf)
+                                            speakIfEnabled("Executed workflow ${wf.name}.")
+                                        }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(wf.name, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium), color = TextPrimary)
+                                            Text("Runs: ${wf.runCount} • ${wf.status}", style = MaterialTheme.typography.labelSmall, color = TextMuted)
+                                        }
+                                        Icon(Icons.Outlined.PlayArrow, contentDescription = "Run", tint = StatusSuccess)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        dialogMode = OverlordDialogMode.NONE
+                        sheetOpen = false
+                        onNavigate(WorkforceDestination.WORKFLOWS)
+                    }) { Text("Manage") }
+                },
+                dismissButton = { TextButton(onClick = { dialogMode = OverlordDialogMode.NONE }) { Text("Close") } }
+            )
+        }
+        OverlordDialogMode.SAVE_MEMORY -> {
+            AlertDialog(
+                onDismissRequest = { dialogMode = OverlordDialogMode.NONE },
+                containerColor = SurfaceObsidian,
+                title = { Text("Save to Shared Memory") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = memoryTitle,
+                            onValueChange = { memoryTitle = it },
+                            label = { Text("Title") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
                         )
                         OutlinedTextField(
                             value = dialogInput,
                             onValueChange = { dialogInput = it },
-                            label = { Text("Meeting agenda (optional)") },
-                            placeholder = { Text("Sprint blockers, approvals & next actions") },
+                            label = { Text("Fact or instruction") },
                             minLines = 2,
                             modifier = Modifier.fillMaxWidth()
                         )
@@ -731,23 +943,31 @@ fun AiHeadOverlay(
                 },
                 confirmButton = {
                     Button(
+                        enabled = dialogInput.isNotBlank(),
                         onClick = {
-                            val topic = dialogInput
-                            dialogMode = AiHeadDialogMode.NONE
-                            onRunMeeting(topic) { _ -> speakIfEnabled("Coordination meeting report saved.") }
+                            onSaveMemory(
+                                MemoryRecord(
+                                    category = MemoryCategory.USER_INPUT.name,
+                                    title = memoryTitle.ifBlank { dialogInput.take(50) },
+                                    content = dialogInput,
+                                    sourceRef = "AI OVERLORD",
+                                    createdBy = "User",
+                                    verified = true
+                                )
+                            )
+                            dialogMode = OverlordDialogMode.NONE
+                            speakIfEnabled("Saved to Shared Memory.")
                         }
-                    ) { Text("Start Meeting") }
+                    ) { Text("Save") }
                 },
-                dismissButton = {
-                    TextButton(onClick = { dialogMode = AiHeadDialogMode.NONE }) { Text("Cancel") }
-                }
+                dismissButton = { TextButton(onClick = { dialogMode = OverlordDialogMode.NONE }) { Text("Cancel") } }
             )
         }
-        AiHeadDialogMode.BACKGROUND_HUB -> {
+        OverlordDialogMode.BACKGROUND_HUB -> {
             AlertDialog(
-                onDismissRequest = { dialogMode = AiHeadDialogMode.NONE },
+                onDismissRequest = { dialogMode = OverlordDialogMode.NONE },
                 containerColor = SurfaceObsidian,
-                title = { Text("Background Tasks & Notifications") },
+                title = { Text("Monitor, Alerts & Background Jobs") },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(bgWorkSummary, style = MaterialTheme.typography.bodySmall, color = TextPrimary)
@@ -762,13 +982,8 @@ fun AiHeadOverlay(
                                 checked = periodicEnabled,
                                 onCheckedChange = { enabled ->
                                     periodicEnabled = enabled
-                                    if (enabled) {
-                                        WorkforceBackgroundScheduler.enablePeriodicMonitor(context)
-                                        onNotify("Periodic background monitoring enabled (every 15 min).")
-                                    } else {
-                                        WorkforceBackgroundScheduler.cancelPeriodicMonitor(context)
-                                        onNotify("Periodic background monitoring turned off.")
-                                    }
+                                    if (enabled) WorkforceBackgroundScheduler.enablePeriodicMonitor(context)
+                                    else WorkforceBackgroundScheduler.cancelPeriodicMonitor(context)
                                     scope.launch { bgWorkSummary = WorkforceBackgroundScheduler.getWorkSummary(context) }
                                 }
                             )
@@ -778,7 +993,7 @@ fun AiHeadOverlay(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Text("Proactive Notifications", style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+                            Text("Proactive Alerts", style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotifPermission) {
                                 TextButton(onClick = { notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) }) {
                                     Text("Allow")
@@ -794,51 +1009,39 @@ fun AiHeadOverlay(
                         Button(
                             onClick = {
                                 WorkforceBackgroundScheduler.runImmediateCheck(context)
-                                onNotify("Background check queued with WorkManager.")
+                                onNotify("Background check queued.")
                                 scope.launch { bgWorkSummary = WorkforceBackgroundScheduler.getWorkSummary(context) }
                             },
                             modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text("Run Background Check Now")
-                        }
+                        ) { Text("Run Background Check Now") }
                     }
                 },
                 confirmButton = {
                     TextButton(onClick = {
-                        scope.launch { bgWorkSummary = WorkforceBackgroundScheduler.getWorkSummary(context) }
-                    }) { Text("Refresh") }
+                        dialogMode = OverlordDialogMode.NONE
+                        sheetOpen = false
+                        onNavigate(WorkforceDestination.MONITOR)
+                    }) { Text("Open Monitor") }
                 },
-                dismissButton = {
-                    TextButton(onClick = { dialogMode = AiHeadDialogMode.NONE }) { Text("Close") }
-                }
+                dismissButton = { TextButton(onClick = { dialogMode = OverlordDialogMode.NONE }) { Text("Close") } }
             )
         }
-        AiHeadDialogMode.VOICE_CALL -> {
+        OverlordDialogMode.VOICE_CALL -> {
             AlertDialog(
-                onDismissRequest = { dialogMode = AiHeadDialogMode.NONE },
+                onDismissRequest = { dialogMode = OverlordDialogMode.NONE },
                 containerColor = SurfaceObsidian,
-                title = { Text("Authorized Voice-Call Update") },
+                title = { Text("Authorized Voice Briefing") },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            briefingSummary,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextPrimary
-                        )
+                        Text(briefingSummary, style = MaterialTheme.typography.bodySmall, color = TextPrimary)
                         OutlinedButton(
                             onClick = { speakIfEnabled(briefingSummary) },
                             modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Icon(Icons.AutoMirrored.Outlined.VolumeUp, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Play On-Device Voice Briefing")
-                        }
-                        HorizontalDivider(color = BorderSubtle)
+                        ) { Text("Speak Live Briefing") }
                         OutlinedTextField(
                             value = callNumber,
                             onValueChange = { callNumber = it },
                             label = { Text("Callback Number (optional)") },
-                            placeholder = { Text("+91XXXXXXXXXX") },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
                         )
@@ -846,30 +1049,20 @@ fun AiHeadOverlay(
                             onClick = {
                                 if (callNumber.isNotBlank()) tokenVault.saveToken("voice_call_number", callNumber)
                                 val ok = VoiceCallUpdateHelper.openDialerWithNumber(context, callNumber)
-                                onNotify(if (ok) "Opened Android Dialer for your confirmation." else "No dialer app available.")
+                                onNotify(if (ok) "Opened Dialer for confirmation." else "No dialer app available.")
                             },
                             modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text("Open Dialer (Zero Permission)")
-                        }
+                        ) { Text("Open Dialer") }
                         OutlinedTextField(
                             value = callWebhookUrl,
                             onValueChange = { callWebhookUrl = it },
-                            label = { Text("HTTPS Voice Webhook (Twilio/SIP Proxy)") },
-                            placeholder = { Text("https://your-server.example/call") },
+                            label = { Text("HTTPS Voice Webhook (optional)") },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
                         )
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Checkbox(
-                                checked = callWebhookConfirm,
-                                onCheckedChange = { callWebhookConfirm = it }
-                            )
-                            Text(
-                                "I authorize sending this briefing to my webhook.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = TextSecondary
-                            )
+                            Checkbox(checked = callWebhookConfirm, onCheckedChange = { callWebhookConfirm = it })
+                            Text("Confirm webhook trigger", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                         }
                         if (isTriggeringCall) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                     }
@@ -890,162 +1083,20 @@ fun AiHeadOverlay(
                                 isTriggeringCall = false
                                 res.onSuccess { msg ->
                                     onNotify(msg)
-                                    dialogMode = AiHeadDialogMode.NONE
-                                }.onFailure { err ->
-                                    onNotify(err.localizedMessage ?: "Webhook failed.")
-                                }
+                                    dialogMode = OverlordDialogMode.NONE
+                                }.onFailure { err -> onNotify(err.localizedMessage ?: "Webhook failed.") }
                             }
                         }
-                    ) { Text("Send Webhook") }
+                    ) { Text("Send") }
                 },
-                dismissButton = {
-                    TextButton(onClick = { dialogMode = AiHeadDialogMode.NONE }) { Text("Close") }
-                }
+                dismissButton = { TextButton(onClick = { dialogMode = OverlordDialogMode.NONE }) { Text("Close") } }
             )
         }
     }
 }
 
 @Composable
-private fun AiHeadOrbButton(
-    visualState: AiHeadVisualState,
-    badgeCount: Int,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Box(
-        modifier = modifier
-            .size(64.dp)
-            .shadow(elevation = 10.dp, shape = CircleShape, spotColor = BrandBlue.copy(alpha = 0.45f))
-            .clip(CircleShape)
-            .clickable(onClick = onClick)
-    ) {
-        AiHeadMiniOrb(visualState = visualState, sizeDp = 64.dp)
-        if (badgeCount > 0) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(4.dp)
-                    .size(18.dp)
-                    .clip(CircleShape)
-                    .background(StatusWarning),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    if (badgeCount > 9) "9+" else "$badgeCount",
-                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                    color = Color.White
-                )
-            }
-        }
-    }
-}
-
-@Composable
-fun AiHeadMiniOrb(
-    visualState: AiHeadVisualState,
-    sizeDp: androidx.compose.ui.unit.Dp
-) {
-    val transition = rememberInfiniteTransition(label = "ai_head_orb")
-    val spin by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(
-                durationMillis = when (visualState) {
-                    AiHeadVisualState.THINKING -> 1400
-                    AiHeadVisualState.LISTENING -> 2000
-                    AiHeadVisualState.RUNNING -> 2800
-                    else -> 6500
-                },
-                easing = LinearEasing
-            )
-        ),
-        label = "spin"
-    )
-    val pulse by transition.animateFloat(
-        initialValue = 0.86f,
-        targetValue = 1.0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1100, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "pulse"
-    )
-
-    val (coreColor, ringColor, glowColor) = when (visualState) {
-        AiHeadVisualState.LISTENING -> Triple(StatusCyan, Color.White, StatusCyan)
-        AiHeadVisualState.THINKING -> Triple(BrandViolet, StatusCyan, BrandViolet)
-        AiHeadVisualState.RUNNING -> Triple(StatusSuccess, Color.White, StatusSuccess)
-        AiHeadVisualState.ERROR -> Triple(StatusError, Color.White, StatusError)
-        AiHeadVisualState.IDLE -> Triple(BrandBlue, StatusCyan, BrandBlueBright)
-    }
-
-    Canvas(modifier = Modifier.size(sizeDp)) {
-        val w = size.width
-        val h = size.height
-        val c = Offset(w / 2f, h / 2f)
-        val r = minOf(w, h) / 2f
-
-        // Crisp porcelain/cobalt circular shell
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(coreColor, Color(0xFF0F172A)),
-                center = c,
-                radius = r
-            ),
-            radius = r,
-            center = c
-        )
-
-        // Rotating JARVIS outer segmented arc
-        val outerInset = r * 0.14f
-        drawArc(
-            color = ringColor.copy(alpha = 0.85f),
-            startAngle = spin,
-            sweepAngle = 110f,
-            useCenter = false,
-            topLeft = Offset(outerInset, outerInset),
-            size = Size(w - outerInset * 2, h - outerInset * 2),
-            style = Stroke(width = r * 0.08f, cap = StrokeCap.Round)
-        )
-        drawArc(
-            color = glowColor.copy(alpha = 0.7f),
-            startAngle = spin + 180f,
-            sweepAngle = 80f,
-            useCenter = false,
-            topLeft = Offset(outerInset, outerInset),
-            size = Size(w - outerInset * 2, h - outerInset * 2),
-            style = Stroke(width = r * 0.06f, cap = StrokeCap.Round)
-        )
-
-        // Counter-rotating inner arc
-        val innerInset = r * 0.32f
-        drawArc(
-            color = Color.White.copy(alpha = 0.65f),
-            startAngle = -spin * 1.4f,
-            sweepAngle = 140f,
-            useCenter = false,
-            topLeft = Offset(innerInset, innerInset),
-            size = Size(w - innerInset * 2, h - innerInset * 2),
-            style = Stroke(width = r * 0.055f, cap = StrokeCap.Round)
-        )
-
-        // Pulsing arc-reactor core
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(Color.White, ringColor, coreColor.copy(alpha = 0f)),
-                center = c,
-                radius = r * 0.42f * pulse
-            ),
-            radius = r * 0.42f * pulse,
-            center = c
-        )
-    }
-}
-
-@Composable
-private fun MiniMetric(label: String, value: String, color: Color) {
+private fun OverlordMetric(label: String, value: String, color: Color) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Text(value, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = color)
         Text(label, style = MaterialTheme.typography.labelSmall, color = TextMuted)
@@ -1053,7 +1104,7 @@ private fun MiniMetric(label: String, value: String, color: Color) {
 }
 
 @Composable
-private fun HeadActionPill(
+private fun OverlordActionPill(
     label: String,
     icon: ImageVector,
     tint: Color,

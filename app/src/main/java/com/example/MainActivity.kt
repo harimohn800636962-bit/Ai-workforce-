@@ -110,16 +110,11 @@ private fun WorkforceAppShell(vm: WorkforceViewModel) {
     val snackbarHostState = remember { SnackbarHostState() }
 
     var activeDest by remember { mutableStateOf(WorkforceDestination.DASHBOARD) }
-    var showClassicConsoles by remember { mutableStateOf(false) }
     var hubInitialSearch by remember { mutableStateOf("") }
 
-    // Back button returns to Dashboard from sub-screens, or back to Spatial Voice Live OS
-    BackHandler(enabled = showClassicConsoles) {
-        if (activeDest != WorkforceDestination.DASHBOARD) {
-            activeDest = WorkforceDestination.DASHBOARD
-        } else {
-            showClassicConsoles = false
-        }
+    // Back button returns to Dashboard from any secondary screen
+    BackHandler(enabled = activeDest != WorkforceDestination.DASHBOARD) {
+        activeDest = WorkforceDestination.DASHBOARD
     }
 
     val toastMsg by vm.toastMessage.collectAsStateWithLifecycle()
@@ -165,6 +160,7 @@ private fun WorkforceAppShell(vm: WorkforceViewModel) {
     val activeAgentsCount = agents.count { it.enabled }
     val queuedTasksCount = tasks.count { it.status == TaskStatus.QUEUED.name || it.status == TaskStatus.PENDING.name }
     val runningTasksCount = tasks.count { it.status == TaskStatus.RUNNING.name }
+    val failedTasksCount = tasks.count { it.status == TaskStatus.FAILED.name }
     val connectedAppsCount = connectors.count { it.status == ConnectorStatus.CONNECTED.name }
     val firstSyncError = listOf(agentsState, tasksState, approvalsState, providersState)
         .filterIsInstance<LoadableState.Error>()
@@ -172,44 +168,6 @@ private fun WorkforceAppShell(vm: WorkforceViewModel) {
 
     val groupedDestinations = remember {
         WorkforceDestination.entries.groupBy { it.section }
-    }
-
-    if (!showClassicConsoles) {
-        Box(modifier = Modifier.fillMaxSize()) {
-            SpatialWorkforceOs(
-                aiHeadState = aiHeadState,
-                tasks = tasks,
-                approvals = approvals,
-                connectors = connectors,
-                events = events,
-                onSendGeminiMessage = vm::sendAiHeadMessage,
-                onAutoCreateAgent = vm::autoCreateTestAndRegisterAgent,
-                onAutoCreateTeam = vm::autoCreateTeamAndDelegate,
-                onRunMeeting = vm::runAgentCoordinationMeeting,
-                onRunQueuedTasks = vm::runQueuedTasks,
-                onDecideApproval = vm::decideApproval,
-                onOpenClassicConsole = { dest ->
-                    activeDest = dest
-                    showClassicConsoles = true
-                },
-                onOpenEmailDraft = { body ->
-                    val ok = AutoApiDiscoveryEngine.openEmailDraft(context, "", "Draft from AI Workforce", body)
-                    vm.notify(if (ok) "Email draft opened." else "No email app available.")
-                },
-                onOpenCalendarDraft = { title ->
-                    val ok = AutoApiDiscoveryEngine.openCalendarEventDraft(context, title.take(60), managerState.objectiveInput, "")
-                    vm.notify(if (ok) "Calendar draft opened." else "No calendar app available.")
-                },
-                onNotify = vm::notify
-            )
-            SnackbarHost(
-                hostState = snackbarHostState,
-                modifier = Modifier
-                    .align(androidx.compose.ui.Alignment.TopCenter)
-                    .padding(top = 74.dp, start = 16.dp, end = 16.dp)
-            )
-        }
-        return
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -277,14 +235,6 @@ private fun WorkforceAppShell(vm: WorkforceViewModel) {
                             modifier = Modifier.testTag("open_drawer_button")
                         ) {
                             Icon(Icons.Outlined.Menu, contentDescription = "Open navigation menu")
-                        }
-                    },
-                    actions = {
-                        TextButton(
-                            onClick = { showClassicConsoles = false },
-                            modifier = Modifier.testTag("return_to_spatial_os")
-                        ) {
-                            Text("Voice Live", color = BrandBlueBright)
                         }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(
@@ -442,13 +392,17 @@ private fun WorkforceAppShell(vm: WorkforceViewModel) {
         }
     }
 
-        // Persistent JARVIS-style floating AI HEAD accessible over all 18 consoles
+        // Persistent Iron Man-inspired floating AI OVERLORD controller over all 18 consoles
         AiHeadOverlay(
             aiHeadState = aiHeadState,
             activeAgentsCount = activeAgentsCount,
+            teamsCount = teams.size,
             queuedTasksCount = queuedTasksCount,
             runningTasksCount = runningTasksCount,
+            failedTasksCount = failedTasksCount,
             pendingApprovalsCount = pendingApprovalsCount,
+            workflows = workflows,
+            memoriesCount = memories.size,
             connectedAppsCount = connectedAppsCount,
             isQueueExecuting = managerState.isExecutingQueue,
             briefingSummary = vm.buildVoiceBriefingSummary(),
@@ -459,6 +413,8 @@ private fun WorkforceAppShell(vm: WorkforceViewModel) {
             onRunMeeting = vm::runAgentCoordinationMeeting,
             onPlanAndQueueObjective = vm::planObjective,
             onRunQueuedTasks = vm::runQueuedTasks,
+            onRunWorkflow = vm::runWorkflowManually,
+            onSaveMemory = vm::saveMemory,
             onNavigate = { activeDest = it },
             onOpenConnectHub = { query ->
                 hubInitialSearch = query
