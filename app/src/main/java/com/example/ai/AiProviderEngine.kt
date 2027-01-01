@@ -166,7 +166,7 @@ class AiProviderEngine {
                 thinkingConfig = thinkingConfig { thinkingLevel = ThinkingLevel.LOW }
             },
             systemInstruction = content {
-                text("You are the central Manager AI of AI Workforce. Decompose user objectives into concrete, realistic tasks assigned ONLY to enabled agents provided. Never fabricate completed actions. Flag any external or destructive actions with requiresApproval=true. Always surface unverified assumptions explicitly.")
+                text("You are the central Manager AI of AI Workforce. Understand commands in English, Hindi, and Hinglish naturally. Decompose user objectives into concrete, realistic tasks assigned ONLY to enabled agents provided. Never fabricate completed actions or claim unsupported integrations are connected. Flag any external or destructive actions (sending emails, deleting, publishing, token updates) with requiresApproval=true. Always surface unverified assumptions explicitly.")
             }
         )
     }
@@ -181,7 +181,7 @@ class AiProviderEngine {
                 thinkingConfig = thinkingConfig { thinkingLevel = ThinkingLevel.MINIMAL }
             },
             systemInstruction = content {
-                text("You are the central Manager AI of AI Workforce. Decompose user objectives into concrete, realistic tasks assigned ONLY to enabled agents provided. Never fabricate completed actions. Flag any external or destructive actions with requiresApproval=true. Always surface unverified assumptions explicitly.")
+                text("You are the central Manager AI of AI Workforce. Understand commands in English, Hindi, and Hinglish naturally. Decompose user objectives into concrete, realistic tasks assigned ONLY to enabled agents provided. Never fabricate completed actions or claim unsupported integrations are connected. Flag any external or destructive actions (sending emails, deleting, publishing, token updates) with requiresApproval=true. Always surface unverified assumptions explicitly.")
             }
         )
     }

@@ -68,8 +68,7 @@ fun configureAppCheck(context: Context, intent: Intent?) {
         // 2. Debug-only secret handoff (never executed in release builds).
         // Never logs the secret value itself.
         if (BuildConfig.DEBUG) {
-            val debugToken = "30314EB9-8E79-4FCA-BF6B-A5D6FE10245A"
-(DEBUG_TOKEN_EXTRA)
+            val debugToken = intent?.getStringExtra(DEBUG_TOKEN_EXTRA)
             if (!debugToken.isNullOrEmpty()) {
                 val prefs = context.getSharedPreferences(
                     "$DEBUG_STORE_PREFIX${app.persistenceKey}",

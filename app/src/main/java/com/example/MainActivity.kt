@@ -21,6 +21,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.ai.AiProviderEngine
+import com.example.core.AssistantIntent
+import com.example.core.AutoApiDiscoveryEngine
 import com.example.core.configureAppCheck
 import com.example.data.*
 import com.example.ui.WorkforceDestination
@@ -99,6 +101,7 @@ private fun WorkforceAppShell(vm: WorkforceViewModel) {
     val snackbarHostState = remember { SnackbarHostState() }
 
     var activeDest by remember { mutableStateOf(WorkforceDestination.DASHBOARD) }
+    var hubInitialSearch by remember { mutableStateOf("") }
 
     // Back button returns to Dashboard from any secondary screen
     BackHandler(enabled = activeDest != WorkforceDestination.DASHBOARD) {
@@ -276,7 +279,31 @@ private fun WorkforceAppShell(vm: WorkforceViewModel) {
                         onRunQueue = vm::runQueuedTasks,
                         onCancelRun = vm::cancelActiveExecution,
                         onRunTask = vm::runTask,
-                        onOpenApprovals = { activeDest = WorkforceDestination.APPROVALS }
+                        onOpenApprovals = { activeDest = WorkforceDestination.APPROVALS },
+                        onAssistantIntent = { intent ->
+                            when (intent) {
+                                is AssistantIntent.OpenConnectHub -> {
+                                    hubInitialSearch = intent.searchQuery
+                                    activeDest = WorkforceDestination.CONNECT_HUB
+                                }
+                                AssistantIntent.OpenTokenManager -> activeDest = WorkforceDestination.TOKEN_MANAGER
+                                AssistantIntent.OpenSettings -> activeDest = WorkforceDestination.SETTINGS
+                                AssistantIntent.OpenWorkflows -> activeDest = WorkforceDestination.WORKFLOWS
+                                AssistantIntent.OpenApprovals -> activeDest = WorkforceDestination.APPROVALS
+                                AssistantIntent.OpenProjectsFiles -> activeDest = WorkforceDestination.PROJECTS_FILES
+                                AssistantIntent.OpenEmailDraft -> {
+                                    val ok = AutoApiDiscoveryEngine.openEmailDraft(context, "", "Draft from AI Workforce", managerState.objectiveInput)
+                                    vm.notify(if (ok) "Email draft opened." else "No email app available.")
+                                }
+                                AssistantIntent.OpenCalendarDraft -> {
+                                    val ok = AutoApiDiscoveryEngine.openCalendarEventDraft(context, "AI Workforce Event", managerState.objectiveInput, "")
+                                    vm.notify(if (ok) "Calendar draft opened." else "No calendar app available.")
+                                }
+                                is AssistantIntent.ExplainBuildApk -> vm.notify(intent.message)
+                                is AssistantIntent.ExplainFeature -> vm.notify(intent.message)
+                                is AssistantIntent.SendToManagerAi -> Unit
+                            }
+                        }
                     )
                     WorkforceDestination.AGENT_LIBRARY -> AgentLibraryScreen(
                         agents = agents, factoryState = factoryState,
@@ -314,8 +341,20 @@ private fun WorkforceAppShell(vm: WorkforceViewModel) {
                     WorkforceDestination.APPROVALS -> ApprovalsScreen(
                         approvals = approvals, onDecide = vm::decideApproval
                     )
+                    WorkforceDestination.CONNECT_HUB -> ConnectHubScreen(
+                        connectors = connectors,
+                        initialSearch = hubInitialSearch,
+                        onOpenTokenManager = { activeDest = WorkforceDestination.TOKEN_MANAGER },
+                        onOpenProjectsFiles = { activeDest = WorkforceDestination.PROJECTS_FILES },
+                        onUpdateConnectorStatus = vm::updateConnector,
+                        onNotify = vm::notify
+                    )
                     WorkforceDestination.CONNECTORS -> ConnectorsScreen(
                         connectors = connectors, agents = agents, onUpdateConnector = vm::updateConnector
+                    )
+                    WorkforceDestination.TOKEN_MANAGER -> TokenManagerScreen(
+                        onOpenSettings = { activeDest = WorkforceDestination.SETTINGS },
+                        onNotify = vm::notify
                     )
                     WorkforceDestination.PROJECTS_FILES -> ProjectsFilesScreen(
                         projects = projects, files = files,

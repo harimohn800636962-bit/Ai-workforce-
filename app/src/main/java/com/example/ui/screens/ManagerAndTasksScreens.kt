@@ -1,5 +1,9 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -13,9 +17,14 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import com.example.core.AssistantIntent
+import com.example.core.VoiceCommandEngine
+import com.example.core.routeAssistantCommand
 import com.example.data.*
 import com.example.ui.ManagerUiState
 import com.example.ui.components.*
@@ -33,11 +42,80 @@ fun ManagerScreen(
     onRunQueue: () -> Unit,
     onCancelRun: () -> Unit,
     onRunTask: (TaskRecord) -> Unit,
-    onOpenApprovals: () -> Unit
+    onOpenApprovals: () -> Unit,
+    onAssistantIntent: (AssistantIntent) -> Unit = {}
 ) {
+    val context = LocalContext.current
     val enabledCount = agents.count { it.enabled }
     val queuedCount = tasks.count { it.status == TaskStatus.QUEUED.name || it.status == TaskStatus.PENDING.name }
     val awaitingCount = tasks.count { it.status == TaskStatus.WAITING_APPROVAL.name }
+
+    val voiceEngine = remember(context) { VoiceCommandEngine(context) }
+    DisposableEffect(voiceEngine) {
+        onDispose { voiceEngine.release() }
+    }
+    var isListening by remember { mutableStateOf(false) }
+    var voiceFeedback by remember { mutableStateOf<String?>(null) }
+    var speakReplies by remember { mutableStateOf(true) }
+
+    fun dispatchCommand(raw: String) {
+        val intent = routeAssistantCommand(raw)
+        if (intent is AssistantIntent.SendToManagerAi) {
+            onObjectiveChange(raw)
+            voiceFeedback = "Ready for Gemini Manager AI: tap 'Create Execution Plan'."
+            if (speakReplies) voiceEngine.speak("Objective ready for Manager AI.")
+        } else {
+            val spoken = when (intent) {
+                is AssistantIntent.OpenConnectHub -> "Opening Universal App Connect Hub."
+                AssistantIntent.OpenTokenManager -> "Opening secure Token Manager."
+                AssistantIntent.OpenSettings -> "Opening Settings and App Check diagnostics."
+                AssistantIntent.OpenWorkflows -> "Opening Workflow Automation."
+                AssistantIntent.OpenApprovals -> "Opening Approval Centre."
+                AssistantIntent.OpenProjectsFiles -> "Opening Projects and Files."
+                AssistantIntent.OpenEmailDraft -> "Opening email draft composer."
+                AssistantIntent.OpenCalendarDraft -> "Opening calendar event draft."
+                is AssistantIntent.ExplainBuildApk -> intent.message
+                is AssistantIntent.ExplainFeature -> intent.message
+                is AssistantIntent.SendToManagerAi -> ""
+            }
+            voiceFeedback = spoken
+            if (speakReplies && spoken.isNotBlank()) voiceEngine.speak(spoken)
+            onAssistantIntent(intent)
+        }
+    }
+
+    val micPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            voiceEngine.startListening(
+                onResult = { heard -> dispatchCommand(heard) },
+                onError = { err -> voiceFeedback = err },
+                onListeningChange = { active -> isListening = active }
+            )
+        } else {
+            voiceFeedback = "Microphone permission denied. You can still type commands."
+        }
+    }
+
+    fun triggerVoiceMic() {
+        if (isListening) {
+            voiceEngine.stopListening()
+            isListening = false
+            return
+        }
+        val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            voiceEngine.startListening(
+                onResult = { heard -> dispatchCommand(heard) },
+                onError = { err -> voiceFeedback = err },
+                onListeningChange = { active -> isListening = active }
+            )
+        } else {
+            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -106,6 +184,55 @@ fun ManagerScreen(
                             Text("Create Execution Plan")
                         }
                     }
+                    FilledTonalIconButton(
+                        onClick = { triggerVoiceMic() },
+                        modifier = Modifier.size(48.dp).testTag("manager_voice_mic_button")
+                    ) {
+                        Icon(
+                            if (isListening) Icons.Outlined.Mic else Icons.Outlined.MicNone,
+                            contentDescription = if (isListening) "Stop voice input" else "Speak command (Hindi, Hinglish, English)",
+                            tint = if (isListening) StatusError else BrandBlueBright
+                        )
+                    }
+                    IconButton(
+                        onClick = { speakReplies = !speakReplies },
+                        modifier = Modifier.size(48.dp).testTag("manager_tts_toggle")
+                    ) {
+                        Icon(
+                            if (speakReplies) Icons.Outlined.VolumeUp else Icons.Outlined.VolumeOff,
+                            contentDescription = "Toggle voice response",
+                            tint = if (speakReplies) StatusSuccess else TextMuted
+                        )
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf(
+                        "Connect Gmail",
+                        "Token Manager",
+                        "Check connected apps",
+                        "Draft email",
+                        "Create calendar event",
+                        "Find document",
+                        "Run automation",
+                        "Build APK"
+                    ).forEach { cmd ->
+                        AssistChip(
+                            onClick = { dispatchCommand(cmd) },
+                            label = { Text(cmd, style = MaterialTheme.typography.labelSmall) }
+                        )
+                    }
+                }
+                if (isListening || !voiceFeedback.isNullOrBlank()) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = if (isListening) "Listening... speak in Hindi, Hinglish, or English." else voiceFeedback.orEmpty(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (isListening) BrandBlueBright else TextSecondary
+                    )
                 }
                 if (queuedCount > 0 || state.isExecutingQueue) {
                     Spacer(Modifier.height(8.dp))
