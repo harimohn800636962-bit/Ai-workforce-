@@ -183,6 +183,13 @@ class VoiceCommandEngine(context: Context) {
         }
     }
 
+    fun stopSpeaking() {
+        try {
+            tts?.stop()
+        } catch (_: Exception) {
+        }
+    }
+
     fun release() {
         stopListening()
         try {
